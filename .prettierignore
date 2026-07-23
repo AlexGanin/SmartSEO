@@ -1,0 +1,14 @@
+node_modules
+.next
+.turbo
+coverage
+.test-dist
+dist
+packages/database/src/generated
+apps/web/next-env.d.ts
+pnpm-lock.yaml
+.agents
+.codex
+AGENTS.md
+CODEX_START_PROMPT.md
+TECHNICAL_SPEC.md

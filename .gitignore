@@ -1,0 +1,27 @@
+# Dependencies and package-manager state
+node_modules/
+.pnpm-store/
+
+# Build and test output
+dist/
+.next/
+.turbo/
+coverage/
+.test-dist/
+*.tsbuildinfo
+
+# Generated Prisma client
+packages/database/src/generated/
+
+# Local environment and runtime files
+.env
+.env.local
+.env.*.local
+!.env.example
+*.log
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

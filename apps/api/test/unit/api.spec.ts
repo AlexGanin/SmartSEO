@@ -2,9 +2,12 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 
-import { AppModule } from '../src/app.module.js';
-import { configureApiApplication, createApiApplication } from '../src/bootstrap.js';
-import { InfrastructureHealthService } from '../src/health/infrastructure-health.service.js';
+import { AppModule } from '../../src/app.module.js';
+import { configureApiApplication, createApiApplication } from '../../src/bootstrap.js';
+import { InfrastructureHealthService } from '../../src/health/infrastructure-health.service.js';
+import { installTestEnvironment } from '../test-env.js';
+
+installTestEnvironment();
 
 function expectIsoTimestamp(timestamp: unknown): void {
   if (typeof timestamp !== 'string') {
@@ -65,6 +68,59 @@ describe('API bootstrap and health routes', () => {
           },
         },
       });
+      expect(Object.keys(openApi.body.components?.schemas ?? {})).not.toHaveLength(0);
+      expect(
+        openApi.body.paths['/api/v1/auth/login']?.post?.requestBody?.content?.['application/json']
+          ?.schema,
+      ).toBeDefined();
+      expect(
+        openApi.body.paths['/api/v1/workspaces/{workspaceId}/projects']?.post?.requestBody
+          ?.content?.['application/json']?.schema,
+      ).toBeDefined();
+      expect(
+        openApi.body.paths['/api/v1/projects/{projectId}']?.patch?.requestBody?.content?.[
+          'application/json'
+        ]?.schema,
+      ).toBeDefined();
+      expect(
+        openApi.body.paths['/api/v1/workspaces/{workspaceId}/projects']?.get?.parameters?.map(
+          (parameter: { name?: string }) => parameter.name,
+        ),
+      ).toEqual(expect.arrayContaining(['cursor', 'limit', 'sort', 'order']));
+      expect(openApi.body.paths['/api/v1/workspaces']?.get?.security).toEqual(
+        expect.arrayContaining([expect.objectContaining({ smartseo_access: [] })]),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('maps malformed JSON to the stable error envelope with a request ID', async () => {
+    const app = await createApiApplication({ logger: false });
+
+    try {
+      await app.init();
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('origin', 'http://localhost:3000')
+        .set('Content-Type', 'application/json')
+        .send('{')
+        .expect(400);
+
+      expect(response.headers['x-request-id']).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu,
+      );
+      expect(response.body).toEqual({
+        error: {
+          code: 'INVALID_JSON',
+          message: 'Некорректный JSON',
+          details: {},
+          requestId: response.headers['x-request-id'],
+        },
+      });
+      expect(JSON.stringify(response.body)).not.toMatch(
+        /Unexpected token|SyntaxError|position\s+\d+/iu,
+      );
     } finally {
       await app.close();
     }

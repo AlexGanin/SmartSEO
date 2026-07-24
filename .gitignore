@@ -8,6 +8,8 @@ dist/
 .turbo/
 coverage/
 .test-dist/
+playwright-report/
+test-results/
 *.tsbuildinfo
 
 # Generated Prisma client

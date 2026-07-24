@@ -31,6 +31,24 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+a,
+button,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid #6ee7b7;
+  outline-offset: 3px;
+}
+
+button,
+a {
+  touch-action: manipulation;
+}
+
 ::selection {
   background: rgb(110 231 183 / 28%);
   color: #ffffff;

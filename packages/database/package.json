@@ -16,6 +16,8 @@
     "build": "pnpm run generate && tsc -p tsconfig.json",
     "generate": "prisma generate",
     "lint": "eslint .",
+    "migrate:deploy": "prisma migrate deploy",
+    "seed": "prisma db seed",
     "typecheck": "pnpm run generate && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -28,9 +30,11 @@
     "@smart-seo/typescript-config": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
+    "argon2": "catalog:",
     "dotenv": "catalog:",
     "eslint": "catalog:",
     "prisma": "catalog:",
+    "tsx": "catalog:",
     "typescript": "catalog:"
   }
 }

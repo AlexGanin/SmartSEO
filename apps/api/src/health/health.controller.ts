@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Inject, Res } from '@nestjs/common';
 import {
   ApiOkResponse,
   ApiOperation,
@@ -6,6 +6,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { LiveHealth, ReadinessHealth } from '@smart-seo/contracts';
+import type { Response } from 'express';
 
 import { HealthService } from './health.service.js';
 
@@ -64,11 +65,11 @@ export class HealthController {
   })
   @ApiOkResponse({ schema: readyResponseSchema })
   @ApiServiceUnavailableResponse({ schema: readyResponseSchema })
-  async getReadiness(): Promise<ReadinessHealth> {
+  async getReadiness(@Res({ passthrough: true }) response: Response): Promise<ReadinessHealth> {
     const readiness = await this.healthService.getReadiness();
 
     if (readiness.status === 'not_ready') {
-      throw new ServiceUnavailableException(readiness);
+      response.status(503);
     }
 
     return readiness;

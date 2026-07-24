@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
 import './globals.css';
+import { Providers } from '@/components/providers';
 
 export const metadata: Metadata = {
   title: {
@@ -24,7 +25,15 @@ interface RootLayoutProps {
 export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="ru">
-      <body>{children}</body>
+      <body>
+        <a
+          className="sr-only z-50 rounded-lg bg-emerald-300 px-4 py-2 text-emerald-950 focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+          href="#main-content"
+        >
+          Перейти к содержимому
+        </a>
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }

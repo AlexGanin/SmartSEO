@@ -1,7 +1,24 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalDependencies": [".env", ".env.example"],
-  "globalEnv": ["NODE_ENV", "API_HOST", "API_PORT", "DATABASE_URL", "REDIS_URL", "LOG_LEVEL"],
+  "globalEnv": [
+    "NODE_ENV",
+    "API_HOST",
+    "API_PORT",
+    "TRUST_PROXY_HOPS",
+    "API_URL",
+    "NEXT_PUBLIC_API_URL",
+    "WEB_URL",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "LOG_LEVEL",
+    "COOKIE_SECRET",
+    "ACCESS_TOKEN_SECRET",
+    "REFRESH_TOKEN_SECRET",
+    "CSRF_SECRET",
+    "ACCESS_TOKEN_TTL_SECONDS",
+    "REFRESH_TOKEN_TTL_SECONDS"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

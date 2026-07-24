@@ -20,12 +20,21 @@
     "format:check": "prettier --check .",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "db:generate": "pnpm --filter @smart-seo/database generate",
+    "db:migrate": "pnpm --filter @smart-seo/database migrate:deploy",
+    "db:seed": "pnpm --filter @smart-seo/database seed",
+    "test:unit": "pnpm --filter @smart-seo/api test:unit && pnpm --filter @smart-seo/worker test",
+    "test:component": "pnpm --filter @smart-seo/web test",
+    "test:integration": "pnpm --filter @smart-seo/api test:integration",
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install chromium",
     "infra:config": "docker compose --env-file .env.example config",
     "infra:up": "docker compose --env-file .env up -d --wait",
     "infra:down": "docker compose --env-file .env down",
     "infra:logs": "docker compose --env-file .env logs -f postgres redis"
   },
   "devDependencies": {
+    "@axe-core/playwright": "catalog:",
+    "@playwright/test": "catalog:",
     "prettier": "catalog:",
     "turbo": "catalog:"
   }

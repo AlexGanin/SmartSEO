@@ -1,19 +1,23 @@
 # Smart SEO
 
-Smart SEO — будущая платформа для технического SEO-аудита, мониторинга индексации и
-истории позиций. Сейчас реализован только этап 0: запускаемый фундамент монорепозитория
-без авторизации, бизнес-CRUD, crawler, очередей и внешних интеграций.
+Smart SEO — платформа для технического SEO-аудита. В текущем этапе реализован
+продуктовый контур пользователя: вход владельца, workspace, проекты, сайты и основные
+настройки сайта. Crawler, страницы, индексация, поисковые интеграции и позиции относятся
+к следующим этапам и пока не запускаются.
 
-## Что входит в этап 0
+## Что реализовано в Stage 1
 
-- `apps/web` — Next.js App Router и минимальный русский smoke-экран;
-- `apps/api` — NestJS REST API, Swagger и честные health checks;
+- `apps/web` — Next.js App Router, русский адаптивный интерфейс и защищённая область;
+- `apps/api` — NestJS REST API, OpenAPI, cookie-auth, CSRF и tenant authorization;
 - `apps/worker` — отдельный долгоживущий Nest application context без business jobs;
-- `packages/contracts` — независимые от фреймворков Zod-контракты health API;
-- `packages/database` — Prisma 7/PostgreSQL client factory без моделей и миграций;
-- `packages/ui` — минимальный shadcn-style UI foundation;
-- общие строгие TypeScript и ESLint-конфигурации;
-- PostgreSQL и Redis в Docker Compose.
+- `packages/contracts` — framework-free Zod-контракты API;
+- `packages/database` — Prisma/PostgreSQL schema, первая migration и seed владельца;
+- `packages/ui` — общие доступные React-компоненты;
+- PostgreSQL и Redis в Docker Compose;
+- unit, PostgreSQL integration, component и Playwright E2E tests.
+
+Публичной регистрации нет. Первый владелец и его workspace создаются отдельной
+idempotent seed-командой.
 
 ## Требования
 
@@ -29,15 +33,14 @@ Smart SEO — будущая платформа для технического 
 node --version
 pnpm --version
 docker compose version
+docker info
 ```
 
-Node.js 24 выбран как LTS-поколение из технического задания. Точная версия pnpm
-зафиксирована в `packageManager`, поэтому менеджеры версий и Corepack-совместимые
-инструменты могут выбрать её автоматически.
+Не понижайте `engines`: Node.js и pnpm зафиксированы для воспроизводимой сборки.
 
 ## Первый запуск
 
-1. Создайте локальный env-файл. Значения в примере предназначены только для разработки:
+1. Создайте локальный env-файл:
 
    PowerShell:
 
@@ -51,13 +54,21 @@ Node.js 24 выбран как LTS-поколение из техническо�
    cp .env.example .env
    ```
 
-2. Установите строго зафиксированные зависимости:
+   Значения `.env.example` предназначены только для локальной разработки. Перед
+   production-запуском замените все четыре auth/CSRF secrets случайными независимыми
+   значениями длиной не менее 32 байт и задайте реальные данные первого владельца.
+   Production startup отклоняет пустые, короткие, совпадающие и `dev-only` secrets.
+   Для production `WEB_URL` обязан использовать HTTPS. Если API находится за reverse
+   proxy, задайте точное число доверенных hop в `TRUST_PROXY_HOPS`; значение `0` не
+   доверяет клиентскому `X-Forwarded-For` и безопасно для прямого локального запуска.
+
+2. Установите зафиксированные зависимости:
 
    ```bash
    pnpm install --frozen-lockfile
    ```
 
-3. Проверьте Compose-конфигурацию и поднимите инфраструктуру:
+3. Поднимите PostgreSQL и Redis:
 
    ```bash
    pnpm infra:config
@@ -65,10 +76,27 @@ Node.js 24 выбран как LTS-поколение из техническо�
    docker compose ps
    ```
 
-   `postgres` и `redis` должны перейти в состояние `healthy`. Порты публикуются только
-   на `127.0.0.1`.
+   Оба сервиса должны перейти в состояние `healthy`; порты публикуются только на
+   `127.0.0.1`.
 
-4. Запустите приложения в отдельных терминалах:
+4. Примените migration, сгенерируйте Prisma Client и выполните seed:
+
+   ```bash
+   pnpm db:migrate
+   pnpm db:generate
+   pnpm db:seed
+   ```
+
+   `db:seed` можно безопасно повторять: существующий пароль не меняется, дубли
+   пользователя/workspace/membership не создаются. Смена пароля не спрятана в seed.
+
+5. Запустите приложения:
+
+   ```bash
+   pnpm dev
+   ```
+
+   Или в отдельных терминалах:
 
    ```bash
    pnpm dev:web
@@ -76,122 +104,161 @@ Node.js 24 выбран как LTS-поколение из техническо�
    pnpm dev:worker
    ```
 
-   Либо запустите весь workspace одной командой:
-
-   ```bash
-   pnpm dev
-   ```
-
 ## Адреса
 
 | Назначение    | URL                                         |
 | ------------- | ------------------------------------------- |
-| Web           | <http://127.0.0.1:3000>                     |
-| API liveness  | <http://127.0.0.1:3001/api/v1/health/live>  |
-| API readiness | <http://127.0.0.1:3001/api/v1/health/ready> |
-| Swagger UI    | <http://127.0.0.1:3001/api/docs>            |
+| Login         | <http://localhost:3000/login>               |
+| Dashboard     | <http://localhost:3000/dashboard>           |
+| Projects      | <http://localhost:3000/projects>            |
+| Swagger UI    | <http://localhost:3001/api/docs>            |
+| API liveness  | <http://localhost:3001/api/v1/health/live>  |
+| API readiness | <http://localhost:3001/api/v1/health/ready> |
 
-`live` подтверждает, что API-процесс работает. `ready` выполняет реальные `SELECT 1` в
-PostgreSQL и `PING` в Redis: он возвращает `200`, только если обе обязательные
-зависимости доступны, и `503` с состояниями `down`, если хотя бы одна недоступна или
-не настроена. Текст внутренних ошибок и connection strings в ответ не попадают.
+Для локального входа используются `INITIAL_OWNER_EMAIL` и
+`INITIAL_OWNER_PASSWORD` из `.env`. Не публикуйте development credentials.
+
+## Auth и безопасность
+
+- Пароли хешируются Argon2id (`64 MiB`, три итерации, одна lane).
+- Access JWT живёт 15 минут; opaque refresh token — 30 дней.
+- Access и refresh передаются только host-only `HttpOnly` cookies.
+- В PostgreSQL хранится только HMAC digest refresh token.
+- Refresh token ротируется при каждом refresh; повторное использование старого token
+  отзывает всю его family.
+- Logout отзывает server session, поэтому связанный access token перестаёт работать
+  сразу.
+- Каждая mutation требует signed double-submit CSRF token и точное совпадение
+  `Origin` с `WEB_URL`.
+- Production cookies используют `Secure`, `SameSite=Lax`, `Path=/`, без `Domain` и с
+  `__Host-` prefix.
+- Production API принимает только HTTPS `WEB_URL`; доверие к адресу клиента за reverse
+  proxy включается только явным целым `TRUST_PROXY_HOPS`, а не произвольным forwarded
+  header.
+- Любой доступ к project/site/settings проверяет workspace membership на сервере.
+  `OWNER`/`ADMIN` могут изменять данные, `MEMBER`/`VIEWER` имеют read-only доступ.
+
+Архитектурное решение описано в
+[`docs/adr/0001-cookie-auth-refresh-rotation-and-csrf.md`](docs/adr/0001-cookie-auth-refresh-rotation-and-csrf.md).
 
 ## Проверки
 
-Полный локальный CI-набор:
+Статические проверки, unit/component tests и build:
 
 ```bash
 pnpm format:check
 pnpm lint
 pnpm typecheck
-pnpm test
+pnpm test:unit
+pnpm test:component
 pnpm build
 ```
 
-Или одной командой без проверки форматирования:
+PostgreSQL integration и E2E tests используют отдельную disposable database, имя
+которой содержит `test`. После `pnpm infra:up` создайте её один раз:
 
 ```bash
+docker compose exec postgres createdb -U smartseo smartseo_test
+```
+
+Integration tests ожидают уже применённую Stage 1 migration:
+
+```bash
+DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test pnpm db:migrate
+TEST_DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test pnpm test:integration
+```
+
+PowerShell:
+
+```powershell
+$env:DATABASE_URL = 'postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test'
+pnpm db:migrate
+$env:TEST_DATABASE_URL = 'postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test'
+pnpm test:integration
+```
+
+Установите Chromium один раз и запустите критический E2E-сценарий. Global setup сам
+применяет migration и дважды выполняет idempotent seed в указанной test database:
+
+```bash
+pnpm test:e2e:install
+PLAYWRIGHT_DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test pnpm test:e2e
+```
+
+PowerShell:
+
+```powershell
+pnpm test:e2e:install
+$env:PLAYWRIGHT_DATABASE_URL = 'postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test'
+pnpm test:e2e
+```
+
+Полный workspace test script остаётся доступен:
+
+```bash
+pnpm test
 pnpm check
 ```
 
-Тестовый фундамент использует Jest + Supertest для API/worker и Vitest + Testing
-Library для web. Playwright пока не добавлен: на этапе 0 нет содержательного
-пользовательского E2E-сценария, а фиктивная E2E-конфигурация запрещена.
+## Остановка и явный reset development database
 
-Prisma Client генерируется автоматически при сборке database package. Отдельный запуск:
-
-```bash
-pnpm db:generate
-```
-
-Команда генерации не требует работающей базы. Команды будущих миграций потребуют
-настоящий `DATABASE_URL`; моделей и миграций этапа 1 сейчас нет.
-
-## Остановка инфраструктуры
+Обычная остановка сохраняет данные:
 
 ```bash
 pnpm infra:down
 ```
 
-Именованные volumes сохраняют локальные данные. Чтобы удалить volumes, разработчик
-должен отдельно и осознанно выполнить `docker compose down --volumes`; корневой script
-этого не делает.
+Следующая команда **необратимо удаляет локальные PostgreSQL и Redis volumes**. Она
+намеренно не включена ни в один автоматический script:
+
+```bash
+docker compose --env-file .env down --volumes
+```
+
+Выполняйте её только когда действительно нужен чистый development database, затем
+повторите `pnpm infra:up`, `pnpm db:migrate` и `pnpm db:seed`.
 
 ## Структура
 
 ```text
 apps/
-  api/                  NestJS REST API
+  api/                  NestJS business API
   web/                  Next.js App Router
-  worker/               NestJS application context
+  worker/               NestJS context без Stage 2 jobs
 packages/
-  contracts/            Zod-схемы и общие типы
-  database/             Prisma/PostgreSQL foundation
+  contracts/            Zod schemas и общие типы
+  database/             Prisma schema, migration, seed, client factory
   eslint-config/        Flat ESLint configs
   typescript-config/    Strict TypeScript configs
   ui/                   Общие React-компоненты
-infrastructure/
-  docker/               Материалы локальной инфраструктуры
+docs/adr/               Зафиксированные архитектурные решения
 compose.yaml
 pnpm-workspace.yaml
 turbo.json
 ```
 
-Dependency graph однонаправленный: web использует только UI, API использует contracts
-и database, а worker пока не имеет внутренних runtime-зависимостей. Shared packages не
-импортируют приложения.
+Dependency graph остаётся однонаправленным: web использует contracts/UI и обращается
+только к NestJS API; API использует contracts/database; Prisma никогда не импортируется
+в web; worker пока не содержит очередей или jobs.
 
-## Проверенные версии и решения
+## Проверенные stable-версии Stage 1
 
-Актуальные stable-версии сверены с официальной документацией и npm registry перед
-созданием lock-файла. Полный список находится в `pnpm-workspace.yaml`.
+Перед изменением manifests версии сверены с npm registry и официальной документацией:
 
-- Node.js `24.18.0` — актуальный LTS релиз ветки 24;
-- pnpm `11.16.0`, Turborepo `2.10.6`;
-- Next.js `16.2.11`, React `19.2.8`, Tailwind CSS `4.3.3`;
-- NestJS `11.1.28`;
-- Prisma `7.9.0` с обязательным в Prisma 7 adapter `@prisma/adapter-pg`;
-- PostgreSQL image `18.4-alpine`, Redis image `8.8.0-alpine`;
-- Jest `30.4.2`, Vitest `4.1.10`;
-- TypeScript `6.0.3`: TypeScript 7 уже опубликован, но текущие стабильные
-  `typescript-eslint` и `ts-jest` ограничивают совместимость веткой `<6.1`;
-- ESLint `9.39.5`: ESLint 10 уже опубликован, но стабильные React/JSX plugins,
-  входящие во frontend toolchain, ещё не объявляют совместимость с major 10.
+- Argon2 `0.45.1`, JOSE `6.2.4`;
+- Helmet `8.3.0`, cookie-parser `1.4.7`, csrf-csrf `4.0.3`;
+- NestJS Throttler `6.5.0`;
+- React Hook Form `7.82.0`, resolvers `5.4.0`, TanStack Query `5.101.4`;
+- Playwright `1.61.1`, axe-core Playwright `4.12.1`.
 
-Основные источники:
+Остальные exact-версии находятся в `pnpm-workspace.yaml`.
+`lucide-react` зафиксирован на стабильной `1.25.0`: стабильная `1.26.0` была опубликована
+в день реализации и ещё не прошла настроенное pnpm окно supply-chain quarantine.
 
-- [Node.js releases](https://nodejs.org/en/about/previous-releases)
-- [pnpm settings](https://pnpm.io/settings)
-- [Next.js 16.2](https://nextjs.org/blog/next-16-2)
-- [NestJS 11 migration guide](https://docs.nestjs.com/migration-guide)
-- [TypeScript 6.0 release notes](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html)
-- [Prisma ORM 7 upgrade guide](https://docs.prisma.io/docs/guides/upgrade-prisma-orm/v7)
-- [PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
-- [Postgres official image](https://hub.docker.com/_/postgres)
-- [Redis official releases](https://github.com/redis/redis/releases)
-- [Redis official image](https://hub.docker.com/_/redis)
+## Граница Stage 1
 
-## Следующий этап
-
-Этап 1 должен добавить production-схему Prisma, первую миграцию, владельца, workspace,
-auth flow и CRUD проектов/сайтов. Эти функции намеренно не реализованы в текущем этапе.
+В текущем этапе намеренно отсутствуют crawler и исходящие HTTP/DNS-запросы, SSRF
+guard, `robots.txt`, sitemap, BullMQ queues/jobs, crawl runs, страницы и snapshots,
+аудит/сравнение, Google/Yandex OAuth, индексация, keywords, ranks и SERP providers.
+Добавление сайта выполняет только детерминированную локальную URL-нормализацию и
+запись в PostgreSQL.

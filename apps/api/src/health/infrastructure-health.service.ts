@@ -1,6 +1,8 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
-import { createPrismaClient, type PrismaClientHandle } from '@smart-seo/database';
+import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { createClient } from 'redis';
+
+import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { DatabaseService } from '../database/database.service.js';
 
 const HEALTH_CHECK_TIMEOUT_MS = 1_500;
 
@@ -36,13 +38,16 @@ function withTimeout<T>(operation: Promise<T>, timeoutMs: number): Promise<T> {
 @Injectable()
 export class InfrastructureHealthService implements OnApplicationShutdown {
   private readonly logger = new Logger(InfrastructureHealthService.name);
-  private prismaHandle: PrismaClientHandle | undefined;
   private redisClient: HealthRedisClient | undefined;
   private redisConnection: Promise<HealthRedisClient> | undefined;
 
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
+
   async checkDatabase(): Promise<void> {
-    const handle = this.getPrismaHandle();
-    await withTimeout(handle.prisma.$queryRaw`SELECT 1`, HEALTH_CHECK_TIMEOUT_MS);
+    await withTimeout(this.database.client.$queryRaw`SELECT 1`, HEALTH_CHECK_TIMEOUT_MS);
   }
 
   async checkRedis(): Promise<void> {
@@ -63,17 +68,11 @@ export class InfrastructureHealthService implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown(): Promise<void> {
-    const prismaHandle = this.prismaHandle;
     const redisClient = this.redisClient;
-    this.prismaHandle = undefined;
     this.redisClient = undefined;
     this.redisConnection = undefined;
 
     const closures: Promise<unknown>[] = [];
-
-    if (prismaHandle !== undefined) {
-      closures.push(prismaHandle.close());
-    }
 
     if (redisClient !== undefined) {
       closures.push(this.closeRedisClient(redisClient));
@@ -82,38 +81,12 @@ export class InfrastructureHealthService implements OnApplicationShutdown {
     await Promise.allSettled(closures);
   }
 
-  private getPrismaHandle(): PrismaClientHandle {
-    if (this.prismaHandle !== undefined) {
-      return this.prismaHandle;
-    }
-
-    const databaseUrl = process.env['DATABASE_URL'];
-
-    if (databaseUrl === undefined || databaseUrl.trim().length === 0) {
-      throw new Error('Database readiness is not configured');
-    }
-
-    this.prismaHandle = createPrismaClient({
-      applicationName: 'smart-seo-api',
-      connectionTimeoutMs: HEALTH_CHECK_TIMEOUT_MS,
-      databaseUrl,
-      queryTimeoutMs: HEALTH_CHECK_TIMEOUT_MS,
-    });
-    return this.prismaHandle;
-  }
-
   private getRedisClient(): HealthRedisClient {
     if (this.redisClient !== undefined) {
       return this.redisClient;
     }
 
-    const redisUrl = process.env['REDIS_URL'];
-
-    if (redisUrl === undefined || redisUrl.trim().length === 0) {
-      throw new Error('Redis readiness is not configured');
-    }
-
-    const client = createHealthRedisClient(redisUrl);
+    const client = createHealthRedisClient(this.config.redisUrl);
     client.on('error', () => {
       this.logger.warn('Redis readiness probe connection error');
     });

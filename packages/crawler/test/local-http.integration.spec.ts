@@ -145,6 +145,7 @@ describe('controlled local HTTP crawler transport', () => {
     expect(sitemap).toEqual({
       type: 'urlset',
       urls: ['http://fixture.test/ok'],
+      truncated: false,
     });
     expect(analysis).toMatchObject({
       title: 'Fixture',

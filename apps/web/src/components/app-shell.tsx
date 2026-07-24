@@ -128,7 +128,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <p className="truncate text-sm font-medium">
                 {workspace?.name ?? 'Рабочее пространство'}
               </p>
-              <p className="text-xs text-stone-400">Этап 1 · проекты и сайты</p>
+              <p className="text-xs text-stone-400">Технический аудит и мониторинг</p>
             </div>
           </header>
           <main className="mx-auto w-full max-w-7xl p-4 sm:p-6 lg:p-8" id="main-content">

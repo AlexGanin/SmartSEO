@@ -11,7 +11,9 @@ import {
   pageJobId,
   parseRobots,
   parseSitemap,
+  validateCrawlSchedule,
   CrawlerError,
+  type ScheduleValidationError,
 } from '../src/index.js';
 
 describe('robots and sitemap parsing', () => {
@@ -32,10 +34,12 @@ describe('robots and sitemap parsing', () => {
     expect(parseSitemap(urlset)).toEqual({
       type: 'urlset',
       urls: ['https://example.com/a'],
+      truncated: false,
     });
     expect(parseSitemap(index)).toEqual({
       type: 'index',
       urls: ['https://example.com/child.xml'],
+      truncated: false,
     });
     expect(decodeSitemapBody(gzipSync(urlset), { gzip: true }).toString()).toBe(urlset);
   });
@@ -59,6 +63,8 @@ describe('robots and sitemap parsing', () => {
       'https://example.com/0.xml',
       'https://example.com/1.xml',
     ]);
+    expect(parseSitemap(urlset, { maxUrls: 3 }).truncated).toBe(true);
+    expect(parseSitemap(index, { maxSitemaps: 2 }).truncated).toBe(true);
   });
 
   it('honors the configured user-agent while leaving other paths crawlable', () => {
@@ -112,6 +118,7 @@ describe('HTML and indexability analysis', () => {
     expect(analysis.h1[0]).toHaveLength(2_000);
     expect(analysis.metaRobots).toHaveLength(100);
     expect(analysis.links).toHaveLength(3);
+    expect(analysis.linksTruncated).toBe(true);
     expect(analysis.links[0]?.anchorText).toHaveLength(2_000);
   });
 
@@ -219,6 +226,28 @@ describe('HTML and indexability analysis', () => {
         canonicalUrl: null,
       }),
     ).toEqual({ isIndexable: false, reasons: ['REDIRECTED'] });
+  });
+});
+
+describe('crawl schedule validation', () => {
+  it('calculates the next occurrence in the workspace timezone', () => {
+    expect(
+      validateCrawlSchedule('0 3 * * *', 'Europe/Moscow', new Date('2026-07-24T00:30:00Z')),
+    ).toMatchObject({
+      pattern: '0 3 * * *',
+      timezone: 'Europe/Moscow',
+      nextRunAt: new Date('2026-07-25T00:00:00.000Z'),
+    });
+  });
+
+  it.each([
+    ['*/30 * * * *', 'Europe/Moscow', 'SCHEDULE_INTERVAL_TOO_SHORT'],
+    ['not a cron', 'Europe/Moscow', 'SCHEDULE_CRON_INVALID'],
+    ['0 3 * * *', 'Invalid/Timezone', 'SCHEDULE_TIMEZONE_INVALID'],
+  ] as const)('rejects unsafe schedule %s', (pattern, timezone, code) => {
+    expect(() => validateCrawlSchedule(pattern, timezone)).toThrow(
+      expect.objectContaining<Partial<ScheduleValidationError>>({ code }),
+    );
   });
 });
 

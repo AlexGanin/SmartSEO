@@ -241,7 +241,7 @@ export function CrawlOverview({
       <Panel className="p-5">
         <h2 className="text-lg font-semibold">Последние обнаруженные страницы</h2>
         <p className="mt-1 text-sm text-stone-400">
-          Краткая сводка Stage 2. Расширенный аудит появится на следующем этапе.
+          Краткая сводка последнего технического аудита.
         </p>
         {pages.isPending ? (
           <p aria-live="polite" className="mt-5 text-sm text-stone-400">
@@ -283,19 +283,17 @@ export function CrawlOverview({
                         {page.url}
                       </span>
                     )}
-                    {page.latestSnapshot ? (
-                      <StatusBadge tone={page.latestSnapshot.isIndexable ? 'progress' : 'warning'}>
-                        {page.latestSnapshot.httpStatus ?? 'Нет HTTP-статуса'} ·{' '}
-                        {page.latestSnapshot.isIndexable ? 'Индексируема' : 'Не индексируема'}
+                    {page.latestSnapshotId ? (
+                      <StatusBadge tone={page.isIndexable ? 'progress' : 'warning'}>
+                        {page.httpStatus ?? 'Нет HTTP-статуса'} ·{' '}
+                        {page.isIndexable ? 'Индексируема' : 'Не индексируема'}
                       </StatusBadge>
                     ) : (
                       <StatusBadge>Ожидает проверки</StatusBadge>
                     )}
                   </div>
-                  {page.latestSnapshot?.title ? (
-                    <p className="mt-1 line-clamp-2 text-sm text-stone-400">
-                      {page.latestSnapshot.title}
-                    </p>
+                  {page.title ? (
+                    <p className="mt-1 line-clamp-2 text-sm text-stone-400">{page.title}</p>
                   ) : null}
                 </li>
               );

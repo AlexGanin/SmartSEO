@@ -67,6 +67,17 @@ export const siteSettingsViewSchema = z
     excludedPathPatterns: z.array(z.string()),
     ignoredQueryParams: z.array(z.string()),
     userAgent: z.string(),
+    timezone: z.string().max(100),
+    scheduleStatus: z.enum(['DISABLED', 'PENDING', 'ACTIVE', 'ERROR']),
+    scheduleRevision: z.number().int().nonnegative(),
+    scheduleRegisteredRevision: z.number().int().nonnegative().nullable(),
+    scheduleRegisteredAt: isoDateTimeSchema.nullable(),
+    scheduleNextRunAt: isoDateTimeSchema.nullable(),
+    scheduleErrorCode: z
+      .string()
+      .regex(/^[A-Z][A-Z0-9_]*$/)
+      .max(100)
+      .nullable(),
     updatedAt: isoDateTimeSchema,
   })
   .strict();

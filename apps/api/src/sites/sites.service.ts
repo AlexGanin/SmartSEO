@@ -1,17 +1,23 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   Connection,
+  CrawlCoverageIssue,
+  CrawlRunSummary,
   CreateSiteRequest,
   SiteListQuery,
+  SiteDashboard,
   SiteSettingsView,
   SiteView,
   UpdateSiteRequest,
   UpdateSiteSettingsRequest,
 } from '@smart-seo/contracts';
+import { crawlCoverageIssueSchema } from '@smart-seo/contracts';
+import { ScheduleValidationError, validateCrawlSchedule } from '@smart-seo/crawler';
 
 import { DomainError } from '../common/domain-error.js';
 import { decodeCursor, encodeCursor } from '../common/cursor-pagination.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { toCrawlRunView } from '../crawl-runs/crawl-runs.service.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { RolePolicyService } from '../workspaces/role-policy.service.js';
 import { SiteUrlService } from './site-url.service.js';
@@ -50,7 +56,32 @@ function toStringArray(value: unknown): string[] {
     : [];
 }
 
-function toSettingsView(settings: NonNullable<AccessibleSite['settings']>): SiteSettingsView {
+function toCoverageIssues(value: unknown): CrawlCoverageIssue[] {
+  return toStringArray(value).flatMap((item) => {
+    const parsed = crawlCoverageIssueSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
+function scheduleStatus(
+  settings: NonNullable<AccessibleSite['settings']>,
+): SiteSettingsView['scheduleStatus'] {
+  if (!settings.crawlEnabled || settings.scheduleCron === null) {
+    return 'DISABLED';
+  }
+  if (settings.scheduleErrorCode !== null) {
+    return 'ERROR';
+  }
+  if (settings.scheduleRegisteredRevision === settings.scheduleRevision) {
+    return 'ACTIVE';
+  }
+  return 'PENDING';
+}
+
+function toSettingsView(
+  settings: NonNullable<AccessibleSite['settings']>,
+  timezone: string,
+): SiteSettingsView {
   return {
     siteId: settings.siteId,
     workspaceId: settings.workspaceId,
@@ -67,7 +98,40 @@ function toSettingsView(settings: NonNullable<AccessibleSite['settings']>): Site
     excludedPathPatterns: toStringArray(settings.excludedPathPatterns),
     ignoredQueryParams: toStringArray(settings.ignoredQueryParams),
     userAgent: settings.userAgent,
+    timezone,
+    scheduleStatus: scheduleStatus(settings),
+    scheduleRevision: settings.scheduleRevision,
+    scheduleRegisteredRevision: settings.scheduleRegisteredRevision,
+    scheduleRegisteredAt: settings.scheduleRegisteredAt?.toISOString() ?? null,
+    scheduleNextRunAt: settings.scheduleNextRunAt?.toISOString() ?? null,
+    scheduleErrorCode: settings.scheduleErrorCode,
     updatedAt: settings.updatedAt.toISOString(),
+  };
+}
+
+function toSummary(
+  summary: NonNullable<Awaited<ReturnType<SitesRepository['dashboardRuns']>>['summary']>,
+): CrawlRunSummary {
+  return {
+    crawlRunId: summary.crawlRunId,
+    baselineCrawlRunId: summary.baselineCrawlRunId,
+    comparisonState: summary.comparisonState,
+    removalsSuppressed: summary.removalsSuppressed,
+    coverageIssues: toCoverageIssues(summary.coverageIssues),
+    knownPages: summary.knownPages,
+    indexablePages: summary.indexablePages,
+    http2xx: summary.http2xx,
+    http3xx: summary.http3xx,
+    http4xx: summary.http4xx,
+    http5xx: summary.http5xx,
+    fetchErrors: summary.fetchErrors,
+    noindexPages: summary.noindexPages,
+    robotsBlockedPages: summary.robotsBlockedPages,
+    canonicalToOtherPages: summary.canonicalToOtherPages,
+    addedPages: summary.addedPages,
+    removedPages: summary.removedPages,
+    changedPages: summary.changedPages,
+    createdAt: summary.createdAt.toISOString(),
   };
 }
 
@@ -149,7 +213,44 @@ export class SitesService {
     if (site.settings === null) {
       throw new DomainError('SITE_SETTINGS_NOT_FOUND', 'Настройки сайта не найдены', 404);
     }
-    return toSettingsView(site.settings);
+    return toSettingsView(site.settings, site.workspace.timezone);
+  }
+
+  async dashboard(siteId: string, userId: string): Promise<SiteDashboard> {
+    const site = await this.requireAccessible(siteId, userId);
+    if (site.settings === null) {
+      throw new DomainError('SITE_SETTINGS_NOT_FOUND', 'Настройки сайта не найдены', 404);
+    }
+    const state = await this.sites.dashboardRuns(site.workspaceId, site.id);
+    return {
+      site: {
+        id: site.id,
+        name: site.name,
+        baseUrl: site.baseUrl,
+        status: site.status,
+      },
+      timezone: site.workspace.timezone,
+      activeRun: state.activeRun === null ? null : toCrawlRunView(state.activeRun),
+      lastRun: state.lastRun === null ? null : toCrawlRunView(state.lastRun),
+      lastCompletedRun:
+        state.lastCompletedRun === null ? null : toCrawlRunView(state.lastCompletedRun),
+      summary: state.summary === null ? null : toSummary(state.summary),
+      schedule: {
+        status: scheduleStatus(site.settings),
+        cron: site.settings.scheduleCron,
+        timezone: site.workspace.timezone,
+        revision: site.settings.scheduleRevision,
+        registeredRevision: site.settings.scheduleRegisteredRevision,
+        registeredAt: site.settings.scheduleRegisteredAt?.toISOString() ?? null,
+        nextRunAt: site.settings.scheduleNextRunAt?.toISOString() ?? null,
+        errorCode: site.settings.scheduleErrorCode,
+      },
+      futureStages: {
+        searchIntegrations: 'STAGE_4',
+        indexing: 'STAGE_4',
+        rankings: 'STAGE_4',
+      },
+    };
   }
 
   async updateSettings(
@@ -159,6 +260,9 @@ export class SitesService {
   ): Promise<SiteSettingsView> {
     const site = await this.requireAccessible(siteId, userId);
     this.policy.assertWrite(this.roleOf(site));
+    if (site.settings === null) {
+      throw new DomainError('SITE_SETTINGS_NOT_FOUND', 'Настройки сайта не найдены', 404);
+    }
     if (this.config.isProduction && input.respectRobotsTxt === false) {
       throw new DomainError(
         'ROBOTS_TXT_REQUIRED',
@@ -166,7 +270,31 @@ export class SitesService {
         400,
       );
     }
-    return toSettingsView(await this.sites.updateSettings(siteId, site.workspaceId, input));
+    const effectiveCron =
+      input.scheduleCron === undefined ? site.settings.scheduleCron : input.scheduleCron;
+    let normalizedCron = effectiveCron;
+    if (effectiveCron !== null) {
+      try {
+        normalizedCron = validateCrawlSchedule(effectiveCron, site.workspace.timezone).pattern;
+      } catch (error: unknown) {
+        if (error instanceof ScheduleValidationError) {
+          const message =
+            error.code === 'SCHEDULE_INTERVAL_TOO_SHORT'
+              ? 'Интервал запуска должен быть не меньше одного часа'
+              : error.code === 'SCHEDULE_TIMEZONE_INVALID'
+                ? 'Некорректный часовой пояс workspace'
+                : 'Некорректное cron-расписание';
+          throw new DomainError(error.code, message, 400);
+        }
+        throw error;
+      }
+    }
+    const normalizedInput: UpdateSiteSettingsRequest =
+      input.scheduleCron === undefined ? input : { ...input, scheduleCron: normalizedCron };
+    return toSettingsView(
+      await this.sites.updateSettings(siteId, site.workspaceId, normalizedInput),
+      site.workspace.timezone,
+    );
   }
 
   private async requireAccessible(siteId: string, userId: string) {

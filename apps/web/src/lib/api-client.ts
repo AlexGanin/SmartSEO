@@ -4,15 +4,24 @@ import {
   apiErrorSchema,
   authViewSchema,
   crawlRunAcceptedSchema,
-  crawlRunConnectionSchema,
+  crawlRunChangesQuerySchema,
+  crawlRunChangesResponseSchema,
+  crawlRunDetailSchema,
+  crawlRunHistoryConnectionSchema,
+  crawlRunHistoryListQuerySchema,
   crawlRunViewSchema,
   createProjectRequestSchema,
   createSiteRequestSchema,
   csrfTokenResponseSchema,
-  pageConnectionSchema,
+  pageAuditConnectionSchema,
+  pageAuditListQuerySchema,
+  pageDetailViewSchema,
+  pageSnapshotHistoryConnectionSchema,
+  pageSnapshotListQuerySchema,
   projectConnectionSchema,
   projectViewSchema,
   siteConnectionSchema,
+  siteDashboardSchema,
   siteSettingsViewSchema,
   siteViewSchema,
   updateProjectRequestSchema,
@@ -20,13 +29,24 @@ import {
   updateSiteSettingsRequestSchema,
   workspaceListResponseSchema,
   type AuthView,
+  type Connection,
   type CrawlRunAccepted,
+  type CrawlRunChangesQuery,
+  type CrawlRunChangesResponse,
+  type CrawlRunDetail,
+  type CrawlRunHistoryConnection,
+  type CrawlRunHistoryListQuery,
   type CrawlRunView,
   type CreateProjectRequest,
   type CreateSiteRequest,
   type LoginRequest,
+  type PageAuditConnection,
+  type PageAuditListQuery,
+  type PageDetailView,
+  type PageSnapshotHistoryConnection,
   type ProjectView,
   type SiteSettingsView,
+  type SiteDashboard,
   type SiteView,
   type UpdateProjectRequest,
   type UpdateSiteRequest,
@@ -149,6 +169,15 @@ async function apiRequest<T = undefined>(
   return schema.parse(await response.json());
 }
 
+function queryString(values: object): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  const result = params.toString();
+  return result ? `?${result}` : '';
+}
+
 export const api = {
   async login(input: LoginRequest): Promise<AuthView> {
     const result = await apiRequest('/auth/login', {
@@ -229,10 +258,39 @@ export const api = {
       schema: siteSettingsViewSchema,
     });
   },
-  crawlRuns(siteId: string, limit = 20) {
+  crawlRuns(siteId: string, limit = 20): Promise<Connection<CrawlRunView>> {
     return apiRequest(
       `/sites/${encodeURIComponent(siteId)}/crawl-runs?limit=${encodeURIComponent(String(limit))}`,
-      { schema: crawlRunConnectionSchema },
+      { schema: crawlRunHistoryConnectionSchema },
+    );
+  },
+  crawlRunHistory(
+    siteId: string,
+    input: CrawlRunHistoryListQuery,
+  ): Promise<CrawlRunHistoryConnection> {
+    const query = crawlRunHistoryListQuerySchema.parse(input);
+    return apiRequest(`/sites/${encodeURIComponent(siteId)}/crawl-runs${queryString(query)}`, {
+      schema: crawlRunHistoryConnectionSchema,
+    });
+  },
+  dashboard(siteId: string): Promise<SiteDashboard> {
+    return apiRequest(`/sites/${encodeURIComponent(siteId)}/dashboard`, {
+      schema: siteDashboardSchema,
+    });
+  },
+  crawlRunDetail(crawlRunId: string): Promise<CrawlRunDetail> {
+    return apiRequest(`/crawl-runs/${encodeURIComponent(crawlRunId)}`, {
+      schema: crawlRunDetailSchema,
+    });
+  },
+  crawlRunChanges(
+    crawlRunId: string,
+    input: CrawlRunChangesQuery,
+  ): Promise<CrawlRunChangesResponse> {
+    const query = crawlRunChangesQuerySchema.parse(input);
+    return apiRequest(
+      `/crawl-runs/${encodeURIComponent(crawlRunId)}/changes${queryString(query)}`,
+      { schema: crawlRunChangesResponseSchema },
     );
   },
   crawlRun(crawlRunId: string): Promise<CrawlRunView> {
@@ -255,8 +313,26 @@ export const api = {
   pages(siteId: string, limit = 6) {
     return apiRequest(
       `/sites/${encodeURIComponent(siteId)}/pages?limit=${encodeURIComponent(String(limit))}`,
-      { schema: pageConnectionSchema },
+      { schema: pageAuditConnectionSchema },
     );
+  },
+  auditPages(siteId: string, input: PageAuditListQuery): Promise<PageAuditConnection> {
+    const query = pageAuditListQuerySchema.parse(input);
+    return apiRequest(`/sites/${encodeURIComponent(siteId)}/pages${queryString(query)}`, {
+      schema: pageAuditConnectionSchema,
+    });
+  },
+  pageDetail(pageId: string): Promise<PageDetailView> {
+    return apiRequest(`/pages/${encodeURIComponent(pageId)}`, { schema: pageDetailViewSchema });
+  },
+  pageSnapshots(
+    pageId: string,
+    input: { cursor?: string | undefined; limit?: number | undefined },
+  ): Promise<PageSnapshotHistoryConnection> {
+    const query = pageSnapshotListQuerySchema.parse(input);
+    return apiRequest(`/pages/${encodeURIComponent(pageId)}/snapshots${queryString(query)}`, {
+      schema: pageSnapshotHistoryConnectionSchema,
+    });
   },
 };
 

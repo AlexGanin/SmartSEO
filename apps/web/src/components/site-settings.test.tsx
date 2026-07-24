@@ -12,6 +12,9 @@ vi.mock('next/link', () => ({
     <a href={href}>{children}</a>
   ),
 }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/sites/44444444-4444-4444-8444-444444444444/settings',
+}));
 
 const site: SiteView = {
   id: '44444444-4444-4444-8444-444444444444',
@@ -41,6 +44,13 @@ const settings: SiteSettingsView = {
   excludedPathPatterns: [],
   ignoredQueryParams: ['utm_*', 'gclid', 'yclid'],
   userAgent: 'SmartSEO/1.0',
+  timezone: 'Europe/Moscow',
+  scheduleStatus: 'DISABLED',
+  scheduleRevision: 0,
+  scheduleRegisteredRevision: null,
+  scheduleRegisteredAt: null,
+  scheduleNextRunAt: null,
+  scheduleErrorCode: null,
   updatedAt: '2026-07-23T08:00:00+00:00',
 };
 
@@ -97,6 +107,30 @@ describe('SiteSettings', () => {
         expect.objectContaining({ maxPages: 5000, respectRobotsTxt: true }),
       ),
     );
-    expect(await screen.findByText('Настройки сохранены.')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Настройки сохранены и подтверждены сервером/),
+    ).toBeInTheDocument();
+  });
+
+  it('показывает timezone, следующий запуск и preset расписания', async () => {
+    vi.spyOn(api, 'site').mockResolvedValue(site);
+    vi.spyOn(api, 'siteSettings').mockResolvedValue({
+      ...settings,
+      scheduleStatus: 'ACTIVE',
+      scheduleCron: '0 3 * * *',
+      scheduleNextRunAt: '2026-07-25T00:00:00+00:00',
+    });
+    vi.spyOn(api, 'updateSiteSettings').mockResolvedValue(settings);
+    renderWithQuery(<SiteSettings siteId={site.id} />);
+
+    expect(await screen.findByText('Europe/Moscow')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'По понедельникам' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить настройки' }));
+    await waitFor(() =>
+      expect(api.updateSiteSettings).toHaveBeenCalledWith(
+        site.id,
+        expect.objectContaining({ scheduleCron: '0 3 * * 1' }),
+      ),
+    );
   });
 });

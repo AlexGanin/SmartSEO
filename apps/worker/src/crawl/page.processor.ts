@@ -222,6 +222,12 @@ export class PageProcessor extends WorkerHost {
               },
               candidates,
               settings.maxPages,
+              [
+                ...(analysis.linksTruncated ? (['LINK_EXTRACTION_TRUNCATED'] as const) : []),
+                ...(entry.depth >= settings.maxDepth && analysis.internalLinksCount > 0
+                  ? (['DEPTH_LIMIT_REACHED'] as const)
+                  : []),
+              ],
             );
             for (const candidate of discovered) {
               await this.repository.markQueued(

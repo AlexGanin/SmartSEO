@@ -2,6 +2,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Global, Module } from '@nestjs/common';
 import {
   CRAWL_FINALIZATION_QUEUE,
+  CRAWL_MAINTENANCE_QUEUE,
   CRAWL_ORCHESTRATION_QUEUE,
   CRAWL_PAGES_QUEUE,
 } from '@smart-seo/crawler';
@@ -46,6 +47,7 @@ function redisConnection(redisUrl: string) {
       { name: CRAWL_ORCHESTRATION_QUEUE },
       { name: CRAWL_PAGES_QUEUE },
       { name: CRAWL_FINALIZATION_QUEUE },
+      { name: CRAWL_MAINTENANCE_QUEUE },
     ),
   ],
   providers: [WorkerQueueService],

@@ -54,6 +54,19 @@ function runView(siteId: string, status: 'RUNNING' | 'CANCELLING' | 'COMPLETED')
   };
 }
 
+function historyRunView(siteId: string, status: 'RUNNING' | 'CANCELLING' | 'COMPLETED') {
+  return {
+    ...runView(siteId, status),
+    durationMs: status === 'COMPLETED' ? 240_000 : null,
+    comparisonState: null,
+    baselineCrawlRunId: null,
+    removalsSuppressed: true,
+    addedPages: 0,
+    removedPages: 0,
+    changedPages: 0,
+  };
+}
+
 function pageView(siteId: string) {
   return {
     id: pageId,
@@ -64,9 +77,22 @@ function pageView(siteId: string) {
     path: '/catalog/a-very-long-address',
     firstDiscoveredAt: '2026-07-24T08:01:00.000Z',
     lastDiscoveredAt: '2026-07-24T08:04:00.000Z',
-    lastCheckedAt: '2026-07-24T08:04:00.000Z',
     removedAt: null,
-    latestSnapshot: null,
+    latestSnapshotId: null,
+    latestCrawlRunId: null,
+    httpStatus: null,
+    httpStatusGroup: null,
+    title: null,
+    isIndexable: null,
+    indexabilityReasons: [],
+    discoverySource: null,
+    canonicalUrl: null,
+    canonicalToOther: false,
+    robotsAllowed: null,
+    hasNoindex: false,
+    hasFetchError: false,
+    fetchErrorCode: null,
+    lastCheckedAt: '2026-07-24T08:04:00.000Z',
   };
 }
 
@@ -94,7 +120,7 @@ test('manual crawl UI shows progress, cancellation and completed state after rel
         return;
       }
       await json(route, {
-        items: state === 'EMPTY' ? [] : [runView(siteId, state)],
+        items: state === 'EMPTY' ? [] : [historyRunView(siteId, state)],
         pageInfo: { hasNextPage: false, nextCursor: null },
       });
       return;
@@ -216,7 +242,7 @@ test('crawler UI removes mutation controls for a read-only workspace member', as
     }
     if (pathname === `/api/v1/sites/${siteId}/crawl-runs`) {
       await json(route, {
-        items: [runView(siteId, 'RUNNING')],
+        items: [historyRunView(siteId, 'RUNNING')],
         pageInfo: { hasNextPage: false, nextCursor: null },
       });
       return;

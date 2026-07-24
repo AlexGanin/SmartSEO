@@ -19,6 +19,7 @@ catalog:
   '@prisma/adapter-pg': 7.9.0
   '@prisma/client': 7.9.0
   '@tailwindcss/postcss': 4.3.3
+  '@tanstack/react-table': 8.21.3
   '@tanstack/react-query': 5.101.4
   '@testing-library/dom': 10.4.1
   '@testing-library/jest-dom': 7.0.0
@@ -39,6 +40,7 @@ catalog:
   cheerio: 1.2.0
   clsx: 2.1.1
   cookie-parser: 1.4.7
+  cron-parser: 5.6.2
   cross-env: 10.1.0
   csrf-csrf: 4.0.3
   dotenv: 17.4.2
@@ -81,6 +83,15 @@ catalog:
   vitest: 4.1.10
   zod: 4.4.3
 
+overrides:
+  # Security backports for transitive dependencies whose direct parents have not released updates yet.
+  find-my-way: 9.7.0
+  js-yaml: 5.2.2
+  # 8.5.23 was published today; 8.5.22 is patched and remains inside the supply-chain quarantine.
+  postcss: 8.5.22
+  sharp: 0.35.3
+  valibot: 1.4.2
+
 allowBuilds:
   '@prisma/engines@7.9.0': true
   '@scarf/scarf@1.4.0': false
@@ -89,5 +100,8 @@ allowBuilds:
   # Optional native acceleration for BullMQ serialization is not required; keep its lifecycle script disabled.
   msgpackr-extract: false
   prisma@7.9.0: true
-  sharp@0.34.5: true
+  sharp@0.35.3: true
   unrs-resolver@1.12.2: true
+
+minimumReleaseAgeExclude:
+  - js-yaml@5.2.2

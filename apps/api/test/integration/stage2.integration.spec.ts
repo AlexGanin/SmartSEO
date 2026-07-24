@@ -267,7 +267,7 @@ integration('Stage 2 PostgreSQL API acceptance', () => {
     ).toBe(firstPage.body.items.length + secondPage.body.items.length);
 
     const detail = await owner.get(`/api/v1/pages/${pages[0]?.id}`).expect(200);
-    expect(detail.body.latestSnapshot).toMatchObject({
+    expect(detail.body.latestAttempt).toMatchObject({
       crawlRunId: runs[0]?.id,
       httpStatus: 200,
       isIndexable: true,

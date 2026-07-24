@@ -13,8 +13,10 @@ import { useForm } from 'react-hook-form';
 import { api, ApiClientError } from '@/lib/api-client';
 import { queryKeys } from '@/lib/query-keys';
 import { canWrite } from '@/lib/roles';
+import { formatDate, scheduleLabels } from '@/lib/audit-format';
 
 import { PageHeading } from './page-heading';
+import { SiteNavigation } from './site-navigation';
 import { LoadingPanel, StatePanel } from './state-panel';
 
 type SettingsFormValues = Omit<
@@ -93,7 +95,7 @@ function SettingsForm({ settings }: { settings: SiteSettingsView }) {
           <span>
             <span className="block text-sm font-medium">Обход разрешён</span>
             <span className="mt-1 block text-xs text-stone-400">
-              Планировщик появится на следующем этапе.
+              Если выключить обход, новые плановые запуски создаваться не будут.
             </span>
           </span>
         </label>
@@ -176,6 +178,29 @@ function SettingsForm({ settings }: { settings: SiteSettingsView }) {
         </Field>
         <Field hint="Например: 0 3 * * *" label="Расписание cron" name="scheduleCron">
           <Input id="scheduleCron" placeholder="Не задано" {...form.register('scheduleCron')} />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              onClick={() => form.setValue('scheduleCron', '0 3 * * *', { shouldDirty: true })}
+              type="button"
+              variant="secondary"
+            >
+              Ежедневно в 03:00
+            </Button>
+            <Button
+              onClick={() => form.setValue('scheduleCron', '0 3 * * 1', { shouldDirty: true })}
+              type="button"
+              variant="secondary"
+            >
+              По понедельникам
+            </Button>
+            <Button
+              onClick={() => form.setValue('scheduleCron', null, { shouldDirty: true })}
+              type="button"
+              variant="ghost"
+            >
+              Убрать расписание
+            </Button>
+          </div>
         </Field>
       </div>
       <Field hint="По одному host на строку" label="Разрешённые host" name="allowedHosts">
@@ -209,9 +234,12 @@ function SettingsForm({ settings }: { settings: SiteSettingsView }) {
         </p>
       ) : null}
       {update.isSuccess ? (
-        <p className="text-sm text-emerald-300" role="status">
-          Настройки сохранены.
-        </p>
+        <div className="text-sm text-emerald-300" role="status">
+          <p>Настройки сохранены и подтверждены сервером.</p>
+          <p className="mt-1">
+            Состояние расписания: {scheduleLabels[update.data.scheduleStatus]}.
+          </p>
+        </div>
       ) : null}
       <Button disabled={update.isPending} type="submit">
         {update.isPending ? 'Сохраняем…' : 'Сохранить настройки'}
@@ -246,6 +274,7 @@ export function SiteSettings({ siteId }: { siteId: string }) {
   }
   return (
     <>
+      <SiteNavigation siteId={siteId} />
       <PageHeading
         actions={
           <Link
@@ -255,14 +284,43 @@ export function SiteSettings({ siteId }: { siteId: string }) {
             Вернуться к обзору
           </Link>
         }
-        description="Лимиты сохраняются сейчас и будут применяться crawler после реализации этапа 2."
+        description="Лимиты и расписание применяются worker-процессом независимо от открытого браузера."
         eyebrow={site.data.name}
         title="Настройки обхода"
       />
       {workspace && canWrite(workspace.role) ? (
-        <Panel className="max-w-3xl p-5 sm:p-7">
-          <SettingsForm settings={settings.data} />
-        </Panel>
+        <div className="max-w-3xl space-y-5">
+          <Panel className="p-5">
+            <h2 className="font-semibold">Состояние расписания</h2>
+            <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-stone-400">Статус</dt>
+                <dd className="mt-1">{scheduleLabels[settings.data.scheduleStatus]}</dd>
+              </div>
+              <div>
+                <dt className="text-stone-400">Часовой пояс workspace</dt>
+                <dd className="mt-1">{settings.data.timezone}</dd>
+              </div>
+              <div>
+                <dt className="text-stone-400">Следующий запуск</dt>
+                <dd className="mt-1">
+                  {formatDate(settings.data.scheduleNextRunAt, settings.data.timezone)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-stone-400">Ошибка регистрации</dt>
+                <dd className="mt-1">{settings.data.scheduleErrorCode ?? 'Нет'}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-sm text-stone-400">
+              Cron интерпретируется в часовом поясе workspace. Сервер проверяет выражение и
+              минимальную частоту; frontend не может обойти эти ограничения.
+            </p>
+          </Panel>
+          <Panel className="p-5 sm:p-7">
+            <SettingsForm settings={settings.data} />
+          </Panel>
+        </div>
       ) : (
         <StatePanel
           description="Настройки могут изменять только владелец и администратор workspace."

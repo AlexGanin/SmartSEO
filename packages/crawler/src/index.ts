@@ -26,15 +26,25 @@ export {
   CRAWL_FINALIZATION_QUEUE,
   CRAWL_JOB_ATTEMPTS,
   CRAWL_JOB_TIMEOUT_MS,
+  CRAWL_MAINTENANCE_QUEUE,
   CRAWL_ORCHESTRATION_JOB,
   CRAWL_ORCHESTRATION_QUEUE,
   CRAWL_PAGE_JOB,
   CRAWL_PAGES_QUEUE,
+  CRAWL_SCHEDULE_TICK_JOB,
   crawlJobOptions,
   finalizationJobId,
   orchestrationJobId,
   pageJobId,
+  siteScheduleId,
 } from './queue.js';
+export {
+  MIN_CRAWL_SCHEDULE_INTERVAL_MS,
+  ScheduleValidationError,
+  validateCrawlSchedule,
+  type CrawlScheduleValidation,
+  type ScheduleValidationErrorCode,
+} from './schedule.js';
 export { isRetryableCrawlerError } from './retry.js';
 export { parseRobots, type ParsedRobots } from './robots.js';
 export { decodeSitemapBody, parseSitemap, type SitemapDocument } from './sitemap.js';

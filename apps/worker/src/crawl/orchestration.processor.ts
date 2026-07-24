@@ -96,26 +96,29 @@ export class OrchestrationProcessor extends WorkerHost {
       const candidates: FrontierCandidate[] = [
         this.candidate(baseUrl, 0, 'ROOT', settings.ignoredQueryParams),
       ];
-      const initialSitemaps =
-        robots.sitemaps.length > 0 ? robots.sitemaps : [new URL('/sitemap.xml', baseUrl).href];
-      candidates.push(
-        ...(await this.fetchSitemaps(
-          initialSitemaps,
-          scope,
-          settings.ignoredQueryParams,
-          settings.excludedPathPatterns,
-          settings.requestTimeoutMs,
-          Math.max(0, settings.maxPages - 1),
-          jobDeadlineAt,
-          payload.requestId,
-        )),
+      const hasDeclaredSitemaps = robots.sitemaps.length > 0;
+      const initialSitemaps = hasDeclaredSitemaps
+        ? robots.sitemaps
+        : [new URL('/sitemap.xml', baseUrl).href];
+      const sitemapResult = await this.fetchSitemaps(
+        initialSitemaps,
+        !hasDeclaredSitemaps,
+        scope,
+        settings.ignoredQueryParams,
+        settings.excludedPathPatterns,
+        settings.requestTimeoutMs,
+        Math.max(0, settings.maxPages - 1),
+        jobDeadlineAt,
+        payload.requestId,
       );
+      candidates.push(...sitemapResult.candidates);
       const frontier = await this.repository.discover(
         run.id,
         run.workspaceId,
         run.siteId,
         candidates,
         robots.text,
+        sitemapResult.incomplete ? ['SITEMAP_INCOMPLETE'] : [],
       );
       for (const entry of frontier) {
         await this.repository.markQueued(entry.id, run.id, run.workspaceId, run.siteId);
@@ -194,6 +197,7 @@ export class OrchestrationProcessor extends WorkerHost {
 
   private async fetchSitemaps(
     initialUrls: readonly string[],
+    optionalInitialSitemap: boolean,
     scope: { baseHost: string; allowedHosts: readonly string[]; followSubdomains: boolean },
     ignoredQueryParams: unknown,
     excludedPathPatterns: unknown,
@@ -201,10 +205,11 @@ export class OrchestrationProcessor extends WorkerHost {
     maxPages: number,
     jobDeadlineAt: number,
     requestId: string,
-  ): Promise<FrontierCandidate[]> {
+  ): Promise<{ candidates: FrontierCandidate[]; incomplete: boolean }> {
+    let incomplete = initialUrls.length > this.runtime.config.maxSitemaps;
     const queue = initialUrls
       .slice(0, this.runtime.config.maxSitemaps)
-      .map((url) => ({ url, depth: 0 }));
+      .map((url) => ({ url, depth: 0, required: !optionalInitialSitemap }));
     const seen = new Set<string>();
     const pages = new Map<string, FrontierCandidate>();
     while (
@@ -236,6 +241,7 @@ export class OrchestrationProcessor extends WorkerHost {
           headers: { accept: 'application/xml,text/xml,application/gzip,*/*;q=0.1' },
         });
         if (response.status < 200 || response.status >= 300) {
+          incomplete ||= current.required;
           continue;
         }
         const decoded = decodeSitemapBody(response.body, {
@@ -251,14 +257,17 @@ export class OrchestrationProcessor extends WorkerHost {
           maxUrls: remainingPages,
           maxSitemaps: remainingSitemaps,
         });
+        incomplete ||= document.truncated;
         if (document.type === 'index') {
           if (current.depth < this.runtime.config.maxSitemapDepth) {
             for (const url of document.urls) {
               if (seen.size + queue.length >= this.runtime.config.maxSitemaps) {
                 break;
               }
-              queue.push({ url, depth: current.depth + 1 });
+              queue.push({ url, depth: current.depth + 1, required: true });
             }
+          } else if (document.urls.length > 0) {
+            incomplete = true;
           }
           continue;
         }
@@ -286,10 +295,12 @@ export class OrchestrationProcessor extends WorkerHost {
           throw error;
         }
         const code = error instanceof CrawlerError ? error.code : 'SITEMAP_FAILED';
+        incomplete ||= current.required;
         this.logger.warn(`Sitemap skipped code=${code} requestId=${requestId}`);
       }
     }
-    return [...pages.values()];
+    incomplete ||= queue.some(({ required }) => required);
+    return { candidates: [...pages.values()], incomplete };
   }
 
   private candidate(

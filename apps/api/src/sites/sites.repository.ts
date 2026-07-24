@@ -95,6 +95,7 @@ export class SitesRepository {
         settings: true,
         workspace: {
           select: {
+            timezone: true,
             members: {
               where: { userId },
               select: { role: true },
@@ -129,35 +130,87 @@ export class SitesRepository {
   }
 
   updateSettings(siteId: string, workspaceId: string, input: UpdateSiteSettingsRequest) {
-    return this.database.client.siteSettings.update({
-      data: {
-        ...(input.crawlEnabled === undefined ? {} : { crawlEnabled: input.crawlEnabled }),
-        ...(input.scheduleCron === undefined ? {} : { scheduleCron: input.scheduleCron }),
-        ...(input.maxPages === undefined ? {} : { maxPages: input.maxPages }),
-        ...(input.maxDepth === undefined ? {} : { maxDepth: input.maxDepth }),
-        ...(input.requestsPerSecond === undefined
-          ? {}
-          : { requestsPerSecond: input.requestsPerSecond }),
-        ...(input.concurrency === undefined ? {} : { concurrency: input.concurrency }),
-        ...(input.requestTimeoutMs === undefined
-          ? {}
-          : { requestTimeoutMs: input.requestTimeoutMs }),
-        ...(input.respectRobotsTxt === undefined
-          ? {}
-          : { respectRobotsTxt: input.respectRobotsTxt }),
-        ...(input.followSubdomains === undefined
-          ? {}
-          : { followSubdomains: input.followSubdomains }),
-        ...(input.allowedHosts === undefined ? {} : { allowedHosts: input.allowedHosts }),
-        ...(input.excludedPathPatterns === undefined
-          ? {}
-          : { excludedPathPatterns: input.excludedPathPatterns }),
-        ...(input.ignoredQueryParams === undefined
-          ? {}
-          : { ignoredQueryParams: input.ignoredQueryParams }),
-        ...(input.userAgent === undefined ? {} : { userAgent: input.userAgent }),
-      },
-      where: { siteId, workspaceId },
+    return this.database.client.$transaction(async (transaction) => {
+      await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${siteId}, 1))`;
+      const current = await transaction.siteSettings.findFirstOrThrow({
+        where: { siteId, workspaceId },
+      });
+      const scheduleChanged =
+        (input.crawlEnabled !== undefined && input.crawlEnabled !== current.crawlEnabled) ||
+        (input.scheduleCron !== undefined && input.scheduleCron !== current.scheduleCron);
+      return transaction.siteSettings.update({
+        data: {
+          ...(input.crawlEnabled === undefined ? {} : { crawlEnabled: input.crawlEnabled }),
+          ...(input.scheduleCron === undefined ? {} : { scheduleCron: input.scheduleCron }),
+          ...(input.maxPages === undefined ? {} : { maxPages: input.maxPages }),
+          ...(input.maxDepth === undefined ? {} : { maxDepth: input.maxDepth }),
+          ...(input.requestsPerSecond === undefined
+            ? {}
+            : { requestsPerSecond: input.requestsPerSecond }),
+          ...(input.concurrency === undefined ? {} : { concurrency: input.concurrency }),
+          ...(input.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: input.requestTimeoutMs }),
+          ...(input.respectRobotsTxt === undefined
+            ? {}
+            : { respectRobotsTxt: input.respectRobotsTxt }),
+          ...(input.followSubdomains === undefined
+            ? {}
+            : { followSubdomains: input.followSubdomains }),
+          ...(input.allowedHosts === undefined ? {} : { allowedHosts: input.allowedHosts }),
+          ...(input.excludedPathPatterns === undefined
+            ? {}
+            : { excludedPathPatterns: input.excludedPathPatterns }),
+          ...(input.ignoredQueryParams === undefined
+            ? {}
+            : { ignoredQueryParams: input.ignoredQueryParams }),
+          ...(input.userAgent === undefined ? {} : { userAgent: input.userAgent }),
+          ...(scheduleChanged
+            ? {
+                scheduleRevision: { increment: 1 },
+                scheduleRegisteredRevision: null,
+                scheduleRegisteredAt: null,
+                scheduleNextRunAt: null,
+                scheduleErrorCode: null,
+              }
+            : {}),
+        },
+        where: { siteId, workspaceId },
+      });
+    });
+  }
+
+  dashboardRuns(workspaceId: string, siteId: string) {
+    return this.database.client.$transaction(async (transaction) => {
+      const [activeRun, lastRun, lastCompletedRun] = await Promise.all([
+        transaction.crawlRun.findFirst({
+          where: {
+            workspaceId,
+            siteId,
+            status: { in: ['QUEUED', 'RUNNING', 'CANCELLING'] },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
+        transaction.crawlRun.findFirst({
+          where: { workspaceId, siteId },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
+        transaction.crawlRun.findFirst({
+          where: { workspaceId, siteId, status: 'COMPLETED' },
+          orderBy: [{ finishedAt: 'desc' }, { id: 'desc' }],
+        }),
+      ]);
+      const summary =
+        lastCompletedRun === null
+          ? null
+          : await transaction.crawlRunSummary.findFirst({
+              where: {
+                crawlRunId: lastCompletedRun.id,
+                workspaceId,
+                siteId,
+              },
+            });
+      return { activeRun, lastRun, lastCompletedRun, summary };
     });
   }
 }

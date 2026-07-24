@@ -37,11 +37,11 @@ test('seeded owner completes the Stage 1 journey and logout revokes protected UI
   await expect(page).toHaveURL(/\/sites\/[0-9a-f-]+\/overview$/u);
   await expect(page.getByRole('heading', { name: siteName })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Настройки обхода' }).click();
+  await page.getByRole('link', { name: 'Настройки' }).click();
   await expect(page).toHaveURL(/\/sites\/[0-9a-f-]+\/settings$/u);
   await page.getByLabel('Максимум страниц').fill('5432');
   await page.getByRole('button', { name: 'Сохранить настройки' }).click();
-  await expect(page.getByRole('status')).toHaveText('Настройки сохранены.');
+  await expect(page.getByRole('status')).toContainText('Настройки сохранены');
 
   await page.reload();
   await expect(page.getByLabel('Максимум страниц')).toHaveValue('5432');

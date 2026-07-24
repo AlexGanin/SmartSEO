@@ -19,10 +19,14 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
-  crawlRunListQuerySchema,
-  type Connection,
+  crawlRunChangesQuerySchema,
+  crawlRunHistoryListQuerySchema,
   type CrawlRunAccepted,
-  type CrawlRunListQuery,
+  type CrawlRunChangesQuery,
+  type CrawlRunChangesResponse,
+  type CrawlRunDetail,
+  type CrawlRunHistoryConnection,
+  type CrawlRunHistoryListQuery,
   type CrawlRunView,
 } from '@smart-seo/contracts';
 import type { Request } from 'express';
@@ -55,23 +59,67 @@ export class CrawlRunsController {
   @ApiOperation({ summary: 'История запусков сканирования сайта' })
   @ApiQuery({ name: 'cursor', required: false, type: String })
   @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
-  @ApiOkResponse({ schema: openApiSchemaRef('CrawlRunConnection') })
+  @ApiQuery({
+    name: 'sort',
+    required: false,
+    enum: ['createdAt', 'startedAt', 'finishedAt', 'duration'],
+  })
+  @ApiQuery({ name: 'order', required: false, enum: ['asc', 'desc'] })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['QUEUED', 'RUNNING', 'CANCELLING', 'CANCELLED', 'COMPLETED', 'FAILED'],
+  })
+  @ApiQuery({ name: 'trigger', required: false, enum: ['MANUAL', 'SCHEDULED', 'API'] })
+  @ApiOkResponse({ schema: openApiSchemaRef('CrawlRunHistoryConnection') })
   list(
     @Param('siteId', new ParseUUIDPipe()) siteId: string,
-    @Query(new ZodValidationPipe(crawlRunListQuerySchema)) query: CrawlRunListQuery,
+    @Query(new ZodValidationPipe(crawlRunHistoryListQuerySchema))
+    query: CrawlRunHistoryListQuery,
     @Req() request: Request,
-  ): Promise<Connection<CrawlRunView>> {
+  ): Promise<CrawlRunHistoryConnection> {
     return this.runs.list(siteId, requireRequestAuth(request).userId, query);
   }
 
   @Get('crawl-runs/:crawlRunId')
   @ApiOperation({ summary: 'Получить запуск сканирования' })
-  @ApiOkResponse({ schema: openApiSchemaRef('CrawlRunView') })
+  @ApiOkResponse({ schema: openApiSchemaRef('CrawlRunDetail') })
   get(
     @Param('crawlRunId', new ParseUUIDPipe()) crawlRunId: string,
     @Req() request: Request,
-  ): Promise<CrawlRunView> {
+  ): Promise<CrawlRunDetail> {
     return this.runs.get(crawlRunId, requireRequestAuth(request).userId);
+  }
+
+  @Get('crawl-runs/:crawlRunId/changes')
+  @ApiOperation({ summary: 'Изменения относительно предыдущего завершённого обхода' })
+  @ApiQuery({ name: 'cursor', required: false, type: String })
+  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
+  @ApiQuery({
+    name: 'code',
+    required: false,
+    enum: [
+      'ADDED',
+      'REMOVED',
+      'HTTP_STATUS_CHANGED',
+      'REDIRECT_TARGET_CHANGED',
+      'INDEXABILITY_CHANGED',
+      'TITLE_CHANGED',
+      'DESCRIPTION_CHANGED',
+      'H1_CHANGED',
+      'CANONICAL_CHANGED',
+      'ROBOTS_CHANGED',
+      'CONTENT_CHANGED',
+      'SEO_CHANGED',
+    ],
+  })
+  @ApiOkResponse({ schema: openApiSchemaRef('CrawlRunChangesResponse') })
+  changes(
+    @Param('crawlRunId', new ParseUUIDPipe()) crawlRunId: string,
+    @Query(new ZodValidationPipe(crawlRunChangesQuerySchema)) query: CrawlRunChangesQuery,
+    @Req() request: Request,
+  ): Promise<CrawlRunChangesResponse> {
+    return this.runs.changes(crawlRunId, requireRequestAuth(request).userId, query);
   }
 
   @Post('crawl-runs/:crawlRunId/cancel')

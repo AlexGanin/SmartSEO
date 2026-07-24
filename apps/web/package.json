@@ -18,6 +18,7 @@
     "@smart-seo/contracts": "workspace:*",
     "@smart-seo/ui": "workspace:*",
     "@tanstack/react-query": "catalog:",
+    "@tanstack/react-table": "catalog:",
     "lucide-react": "catalog:",
     "next": "catalog:",
     "react": "catalog:",

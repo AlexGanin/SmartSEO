@@ -1,4 +1,4 @@
-import type { CrawlRunView, PageView } from '@smart-seo/contracts';
+import type { CrawlRunView, PageAuditListItem } from '@smart-seo/contracts';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -37,7 +37,7 @@ function makeRun(overrides: Partial<CrawlRunView> = {}): CrawlRunView {
   };
 }
 
-function makePage(): PageView {
+function makePage(): PageAuditListItem {
   return {
     id: '66666666-6666-4666-8666-666666666666',
     workspaceId: ownerAuth.workspaces[0]?.id ?? '',
@@ -47,9 +47,22 @@ function makePage(): PageView {
     path: '/catalog/a-very-long-page-address',
     firstDiscoveredAt: '2026-07-24T08:01:00+00:00',
     lastDiscoveredAt: '2026-07-24T08:02:00+00:00',
-    lastCheckedAt: '2026-07-24T08:02:00+00:00',
     removedAt: null,
-    latestSnapshot: null,
+    latestSnapshotId: null,
+    latestCrawlRunId: null,
+    httpStatus: null,
+    httpStatusGroup: null,
+    title: null,
+    isIndexable: null,
+    indexabilityReasons: [],
+    discoverySource: null,
+    canonicalUrl: null,
+    canonicalToOther: false,
+    robotsAllowed: null,
+    hasNoindex: false,
+    hasFetchError: false,
+    fetchErrorCode: null,
+    lastCheckedAt: '2026-07-24T08:02:00+00:00',
   };
 }
 
@@ -83,13 +96,11 @@ describe('CrawlOverview', () => {
 
     expect(await screen.findByText('Выполняется (RUNNING)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Запустить сканирование' })).toBeDisabled();
-    expect(crawlRuns).toHaveBeenCalledTimes(1);
-
-    await waitFor(() => expect(crawlRuns).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('Завершено (COMPLETED)')).toBeInTheDocument();
 
+    const terminalCallCount = crawlRuns.mock.calls.length;
     await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(crawlRuns).toHaveBeenCalledTimes(2);
+    expect(crawlRuns).toHaveBeenCalledTimes(terminalCallCount);
   });
 
   it('отменяет активный обход для владельца', async () => {

@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -70,7 +71,11 @@ function stopServer(server: TestServer): void {
         windowsHide: true,
       });
     } catch {
-      // The exact test-owned process tree may already have exited.
+      try {
+        server.child.kill();
+      } catch {
+        // The exact test-owned process may already have exited.
+      }
     }
     return;
   }
@@ -88,6 +93,9 @@ export default async function globalSetup(): Promise<() => void> {
   const apiPort = Number(process.env['PLAYWRIGHT_API_PORT'] ?? 3_001);
   const webOrigin = `http://127.0.0.1:${webPort}`;
   const apiOrigin = `http://127.0.0.1:${apiPort}`;
+  const webDistDirectory = resolve(repositoryRoot, 'apps/web/.next-e2e');
+  const nextEnvironmentPath = resolve(repositoryRoot, 'apps/web/next-env.d.ts');
+  const nextEnvironmentContents = readFileSync(nextEnvironmentPath);
   const databaseUrl =
     process.env['PLAYWRIGHT_DATABASE_URL'] ??
     process.env['TEST_DATABASE_URL'] ??
@@ -106,6 +114,7 @@ export default async function globalSetup(): Promise<() => void> {
     INITIAL_WORKSPACE_SLUG: 'e2e-workspace',
   };
 
+  rmSync(webDistDirectory, { force: true, recursive: true });
   runPnpm(['db:migrate'], environment);
   runPnpm(['db:seed'], environment);
   runPnpm(['db:seed'], environment);
@@ -148,6 +157,7 @@ export default async function globalSetup(): Promise<() => void> {
       ],
       {
         ...process.env,
+        NEXT_DIST_DIR: '.next-e2e',
         NEXT_PUBLIC_API_URL: `${apiOrigin}/api/v1`,
       },
     );
@@ -155,11 +165,14 @@ export default async function globalSetup(): Promise<() => void> {
   } catch (error) {
     if (webServer) stopServer(webServer);
     stopServer(apiServer);
+    writeFileSync(nextEnvironmentPath, nextEnvironmentContents);
     throw error;
   }
 
   return () => {
     if (webServer) stopServer(webServer);
     stopServer(apiServer);
+    rmSync(webDistDirectory, { force: true, recursive: true });
+    writeFileSync(nextEnvironmentPath, nextEnvironmentContents);
   };
 }

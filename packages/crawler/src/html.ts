@@ -20,6 +20,7 @@ export interface HtmlAnalysis {
   language: string | null;
   wordCount: number;
   links: readonly ExtractedLink[];
+  linksTruncated: boolean;
   internalLinksCount: number;
   externalLinksCount: number;
   contentHash: string;
@@ -86,11 +87,9 @@ export function analyzeHtml(body: Buffer | string, options: AnalyzeHtmlOptions):
   const visibleText = $('body').text().replace(/\s+/gu, ' ').trim();
   const wordCount = visibleText === '' ? 0 : visibleText.split(/\s+/u).length;
   const links: ExtractedLink[] = [];
+  let linksTruncated = false;
   const maxLinks = Math.max(0, Math.min(options.maxLinks ?? 10_000, 100_000));
   $('a[href]').each((_index, element) => {
-    if (links.length >= maxLinks) {
-      return;
-    }
     const href = $(element).attr('href');
     if (href === undefined) {
       return;
@@ -103,6 +102,10 @@ export function analyzeHtml(body: Buffer | string, options: AnalyzeHtmlOptions):
           : { ignoredQueryParams: options.ignoredQueryParams }),
       });
       if (url.length > 2_048) {
+        return;
+      }
+      if (links.length >= maxLinks) {
+        linksTruncated = true;
         return;
       }
       links.push({
@@ -134,6 +137,7 @@ export function analyzeHtml(body: Buffer | string, options: AnalyzeHtmlOptions):
     language,
     wordCount,
     links,
+    linksTruncated,
     internalLinksCount,
     externalLinksCount,
     contentHash: sha256(raw),

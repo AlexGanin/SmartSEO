@@ -7,27 +7,33 @@ import { CrawlerError } from './errors.js';
 export interface SitemapDocument {
   type: 'urlset' | 'index';
   urls: readonly string[];
+  truncated: boolean;
 }
 
 function values(input: unknown): unknown[] {
   return Array.isArray(input) ? input : input === undefined ? [] : [input];
 }
 
-function extractLocations(input: unknown, maximumLocations: number): string[] {
+function extractLocations(
+  input: unknown,
+  maximumLocations: number,
+): { locations: string[]; truncated: boolean } {
   const locations: string[] = [];
+  let truncated = false;
   for (const item of values(input)) {
-    if (locations.length >= maximumLocations) {
-      break;
-    }
     const location =
       typeof item === 'object' && item !== null && 'loc' in item
         ? (item as { loc?: unknown }).loc
         : undefined;
     if (typeof location === 'string' && location.length > 0) {
+      if (locations.length >= maximumLocations) {
+        truncated = true;
+        break;
+      }
       locations.push(location);
     }
   }
-  return locations;
+  return { locations, truncated };
 }
 
 export function decodeSitemapBody(
@@ -70,21 +76,25 @@ export function parseSitemap(
   const root = parsed as { urlset?: { url?: unknown }; sitemapindex?: { sitemap?: unknown } };
   const defaultMaximum = Math.max(0, Math.floor(options.maxLocations ?? 50_000));
   if (root.urlset !== undefined) {
+    const extracted = extractLocations(
+      root.urlset.url,
+      Math.max(0, Math.floor(options.maxUrls ?? defaultMaximum)),
+    );
     return {
       type: 'urlset',
-      urls: extractLocations(
-        root.urlset.url,
-        Math.max(0, Math.floor(options.maxUrls ?? defaultMaximum)),
-      ),
+      urls: extracted.locations,
+      truncated: extracted.truncated,
     };
   }
   if (root.sitemapindex !== undefined) {
+    const extracted = extractLocations(
+      root.sitemapindex.sitemap,
+      Math.max(0, Math.floor(options.maxSitemaps ?? defaultMaximum)),
+    );
     return {
       type: 'index',
-      urls: extractLocations(
-        root.sitemapindex.sitemap,
-        Math.max(0, Math.floor(options.maxSitemaps ?? defaultMaximum)),
-      ),
+      urls: extracted.locations,
+      truncated: extracted.truncated,
     };
   }
   throw new CrawlerError('FETCH_FAILED', 'Unsupported sitemap document');

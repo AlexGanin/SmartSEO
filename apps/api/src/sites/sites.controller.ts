@@ -28,6 +28,7 @@ import {
   type Connection,
   type CreateSiteRequest,
   type SiteListQuery,
+  type SiteDashboard,
   type SiteSettingsView,
   type SiteView,
   type UpdateSiteRequest,
@@ -87,6 +88,16 @@ export class SitesController {
     @Req() request: Request,
   ): Promise<SiteView> {
     return this.sites.get(siteId, requireRequestAuth(request).userId);
+  }
+
+  @Get('sites/:siteId/dashboard')
+  @ApiOperation({ summary: 'Dashboard технического аудита сайта' })
+  @ApiOkResponse({ schema: openApiSchemaRef('SiteDashboard') })
+  dashboard(
+    @Param('siteId', new ParseUUIDPipe()) siteId: string,
+    @Req() request: Request,
+  ): Promise<SiteDashboard> {
+    return this.sites.dashboard(siteId, requireRequestAuth(request).userId);
   }
 
   @Patch('sites/:siteId')

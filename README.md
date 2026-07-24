@@ -3,7 +3,9 @@
 Smart SEO — платформа для технического SEO-аудита. В текущем этапе реализованы
 продуктовый контур пользователя и безопасный асинхронный crawler: вход владельца,
 workspace, проекты, сайты, настройки, запуски обхода, прогресс, страницы и неизменяемые
-snapshots. Индексация, поисковые интеграции, позиции и аудит относятся к следующим этапам.
+snapshots. Stage 3 добавляет реальный dashboard аудита, пагинируемые страницы и историю,
+сравнение полных обходов и периодические запуски. Поисковые интеграции, фактическая
+индексация и позиции относятся к следующим этапам.
 
 ## Что реализовано в Stage 1
 
@@ -34,6 +36,23 @@ idempotent seed-командой.
 - страница сайта запускает и отменяет сканирование, восстанавливает прогресс после
   перезагрузки и показывает итоговую сводку;
 - crawler не исполняет JavaScript и не передаёт cookies или Authorization на целевые сайты.
+
+## Что реализовано в Stage 3
+
+- dashboard сайта читает сохранённую сводку последнего завершённого обхода и не
+  пересчитывает все snapshots при открытии;
+- список известных страниц использует server-side cursor pagination, индексируемый поиск
+  URL, фильтры и стабильную сортировку; воспроизводимое состояние хранится в query string;
+- карточка страницы показывает последнюю попытку, последнее успешное SEO-состояние и
+  пагинируемую историю snapshots;
+- история CrawlRun и детали запуска содержат прогресс, безопасные диагностики и
+  append-only сравнение с предыдущим пригодным полным обходом;
+- `PageAuditState`, `CrawlRunSummary` и `CrawlRunChange` образуют read model для объёма до
+  100 000 известных URL без N+1 и client-side загрузки всех страниц;
+- worker регистрирует периодические обходы официальным BullMQ Job Scheduler, восстанавливает
+  регистрации после restart и использует обычный безопасный crawler flow;
+- cron хранится в настройках сайта, исполняется в timezone workspace и не может запускаться
+  чаще одного раза в час.
 
 ## Требования
 
@@ -127,6 +146,10 @@ docker info
 | Login         | <http://localhost:3000/login>               |
 | Dashboard     | <http://localhost:3000/dashboard>           |
 | Projects      | <http://localhost:3000/projects>            |
+| Site overview | `/sites/{siteId}/overview`                  |
+| Site pages    | `/sites/{siteId}/pages`                     |
+| Crawl history | `/sites/{siteId}/crawls`                    |
+| Site settings | `/sites/{siteId}/settings`                  |
 | Swagger UI    | <http://localhost:3001/api/docs>            |
 | API liveness  | <http://localhost:3001/api/v1/health/live>  |
 | API readiness | <http://localhost:3001/api/v1/health/ready> |
@@ -149,7 +172,7 @@ Redirect дополнительно обязан оставаться в раз�
 test HTTP fixtures. Значение по умолчанию — `false`; production startup отклоняет
 включённый escape hatch. Таймауты и лимиты размера находятся в `.env.example`.
 
-После запуска PostgreSQL и Redis примените обе migrations, запустите API, web и worker,
+После запуска PostgreSQL и Redis примените все migrations, запустите API, web и worker,
 затем откройте страницу сайта:
 
 ```bash
@@ -161,6 +184,34 @@ pnpm dev
 
 Кнопка «Запустить сканирование» создаёт фоновый запуск. API не загружает сайт и не
 анализирует HTML в HTTP request lifecycle.
+
+Плановые запуски также выполняются только worker-процессом. API валидирует и сохраняет
+желаемое расписание, а worker reconciles его с BullMQ по стабильному scheduler ID. Для
+работы расписаний Redis и worker должны быть постоянно доступны; открытый браузер не нужен.
+
+## Audit API и сравнение
+
+Основные Stage 3 endpoints:
+
+- `GET /api/v1/sites/:siteId/dashboard`;
+- `GET /api/v1/sites/:siteId/pages`;
+- `GET /api/v1/pages/:pageId`;
+- `GET /api/v1/pages/:pageId/snapshots`;
+- `GET /api/v1/sites/:siteId/crawl-runs`;
+- `GET /api/v1/crawl-runs/:crawlRunId`;
+- `GET /api/v1/crawl-runs/:crawlRunId/changes`.
+
+Все списки ограничены сервером и используют непрозрачный cursor. Membership проверяется до
+чтения данных; чужие site/page/run не раскрываются.
+
+Сравнение материализуется один раз при финализации. Baseline — предыдущий завершённый
+полный и removal-safe CrawlRun того же сайта. Fetch error, достижение `maxPages`/`maxDepth`,
+усечённый sitemap/набор ссылок или другая неполнота переводят сравнение в `PARTIAL` и
+полностью подавляют `REMOVED`. Failed и cancelled runs не становятся baseline.
+
+Migration Stage 3 включает `pg_trgm` и GIN-индекс для substring-поиска URL. В production
+роль, применяющая migrations, должна иметь право выполнить
+`CREATE EXTENSION IF NOT EXISTS pg_trgm`.
 
 ## Auth и безопасность
 
@@ -205,7 +256,7 @@ PostgreSQL integration и E2E tests используют отдельную disp
 docker compose exec postgres createdb -U smartseo smartseo_test
 ```
 
-Integration tests ожидают уже применённые Stage 1 и Stage 2 migrations:
+Integration tests ожидают уже применённые Stage 1–3 migrations:
 
 ```bash
 DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test pnpm db:migrate
@@ -276,7 +327,7 @@ docker compose --env-file .env down --volumes
 apps/
   api/                  NestJS business API
   web/                  Next.js App Router
-  worker/               BullMQ orchestration/page/finalization processors
+  worker/               BullMQ crawl processors, audit finalization и scheduler
 packages/
   contracts/            Zod schemas и общие типы
   crawler/              Backend-only crawler и безопасный HTTP transport
@@ -321,9 +372,21 @@ Prisma и backend-only crawler никогда не импортируются в
 BullMQ `5.80.10` выбран вместо опубликованной в день реализации стабильной `5.81.1`,
 потому что новая версия ещё не прошла настроенное pnpm окно supply-chain quarantine.
 
-## Граница Stage 2
+## Проверенные stable-версии Stage 3
 
-Stage 2 намеренно не содержит audit/comparison UI, поисковую индексацию, Google/Yandex
-OAuth, keywords, rank tracking, SERP providers и schedule/cron. Он не является
-браузерным crawler: JavaScript не исполняется, Playwright для обхода сайтов не
-используется, пользовательский HTML не отображается как доверенный UI-контент.
+Перед изменением manifests версии сверены с npm registry и официальной документацией:
+
+- TanStack React Table `8.21.3`;
+- cron-parser `5.6.2`.
+
+BullMQ остаётся на совместимой стабильной `5.80.10`; используется официальный Job
+Scheduler API версии 5, а deprecated repeatable jobs не используются.
+
+## Граница Stage 3
+
+Stage 3 намеренно не содержит фактическую индексацию в поисковиках, Google Search Console,
+Яндекс Вебмастер, OAuth поисковиков, keywords, rank tracking, SERP providers, CSV export
+или JavaScript rendering. Поле `isIndexable` — результат собственного технического
+анализа и не означает присутствие страницы в Google или Яндексе. Crawler не является
+браузерным: JavaScript не исполняется, а сохранённый HTML не отображается как доверенный
+UI-контент.

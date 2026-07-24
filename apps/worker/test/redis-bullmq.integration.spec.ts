@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { CrawlOrchestrationJob } from '@smart-seo/contracts';
 import {
   CRAWL_FINALIZATION_QUEUE,
+  CRAWL_MAINTENANCE_QUEUE,
   CRAWL_ORCHESTRATION_QUEUE,
   CRAWL_PAGES_QUEUE,
   crawlJobOptions,
@@ -65,8 +66,12 @@ integration('real Redis/BullMQ delivery', () => {
       connection: redis,
       prefix,
     });
+    const maintenance = new Queue(CRAWL_MAINTENANCE_QUEUE, {
+      connection: redis,
+      prefix,
+    });
     try {
-      const service = new WorkerQueueService(orchestration, pages, finalization);
+      const service = new WorkerQueueService(orchestration, pages, finalization, maintenance);
       const data = payload();
 
       await Promise.all([
@@ -87,7 +92,12 @@ integration('real Redis/BullMQ delivery', () => {
       expect(jobs[0]?.data).toEqual(data);
     } finally {
       await orchestration.obliterate({ force: true });
-      await Promise.all([orchestration.close(), pages.close(), finalization.close()]);
+      await Promise.all([
+        orchestration.close(),
+        pages.close(),
+        finalization.close(),
+        maintenance.close(),
+      ]);
     }
   });
 

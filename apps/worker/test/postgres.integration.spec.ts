@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createPrismaClient, type PrismaClientHandle } from '@smart-seo/database';
 
 import { CrawlRepository } from '../src/crawl/crawl.repository.js';
+import { ScheduleRepository } from '../src/crawl/schedule.repository.js';
 import { WorkerDatabaseService } from '../src/database/database.service.js';
 
 const databaseUrl = process.env['TEST_DATABASE_URL'];
@@ -11,6 +12,7 @@ const integration = databaseUrl === undefined ? describe.skip : describe;
 integration('Stage 2 PostgreSQL crawler invariants', () => {
   let database: PrismaClientHandle;
   let repository: CrawlRepository;
+  let schedules: ScheduleRepository;
 
   async function createTenant(label: string) {
     const suffix = randomUUID();
@@ -59,6 +61,9 @@ integration('Stage 2 PostgreSQL crawler invariants', () => {
       queryTimeoutMs: 10_000,
     });
     repository = new CrawlRepository({
+      client: database.prisma,
+    } as WorkerDatabaseService);
+    schedules = new ScheduleRepository({
       client: database.prisma,
     } as WorkerDatabaseService);
   });
@@ -346,6 +351,127 @@ integration('Stage 2 PostgreSQL crawler invariants', () => {
     await repository.finalize(run.id, workspace.id, site.id);
   });
 
+  it('cancels queued scheduled runs when their start conditions become stale', async () => {
+    for (const scenario of ['disabled', 'paused', 'revision'] as const) {
+      const { workspace, site } = await createTenant(`stale-schedule-${scenario}`);
+      await database.prisma.siteSettings.update({
+        where: { siteId: site.id },
+        data: {
+          crawlEnabled: true,
+          scheduleCron: '0 * * * *',
+          scheduleRevision: 1,
+        },
+      });
+      const payload = {
+        version: 1 as const,
+        workspaceId: workspace.id,
+        siteId: site.id,
+        scheduleRevision: 1,
+      };
+      const run = await schedules.claimScheduledRun(
+        payload,
+        `schedule-${site.id}-${scenario}`,
+        new Date('2026-07-24T10:00:00.000Z'),
+      );
+      expect(run).not.toBeNull();
+      if (run === null) {
+        throw new Error('Expected a scheduled crawl run');
+      }
+      expect(run.scheduleRevision).toBe(1);
+
+      if (scenario === 'disabled') {
+        await database.prisma.siteSettings.update({
+          where: { siteId: site.id },
+          data: { crawlEnabled: false },
+        });
+      } else if (scenario === 'paused') {
+        await database.prisma.site.update({
+          where: { id: site.id },
+          data: { status: 'PAUSED' },
+        });
+      } else {
+        await database.prisma.siteSettings.update({
+          where: { siteId: site.id },
+          data: { scheduleCron: '15 * * * *', scheduleRevision: 2 },
+        });
+      }
+
+      await expect(
+        repository.claimOrchestration(run.id, workspace.id, site.id),
+      ).resolves.toMatchObject({
+        status: 'CANCELLED',
+        startedAt: null,
+        robotsFetchedAt: null,
+        errorCode: 'CRAWL_START_CONDITIONS_CHANGED',
+      });
+      await expect(
+        database.prisma.crawlFrontier.count({ where: { crawlRunId: run.id } }),
+      ).resolves.toBe(0);
+      await expect(
+        database.prisma.pageSnapshot.count({ where: { crawlRunId: run.id } }),
+      ).resolves.toBe(0);
+    }
+  });
+
+  it('serializes a scheduled claim behind an in-flight settings change', async () => {
+    const { workspace, site } = await createTenant('concurrent-stale-schedule');
+    await database.prisma.siteSettings.update({
+      where: { siteId: site.id },
+      data: {
+        crawlEnabled: true,
+        scheduleCron: '0 * * * *',
+        scheduleRevision: 1,
+      },
+    });
+    const run = await schedules.claimScheduledRun(
+      {
+        version: 1,
+        workspaceId: workspace.id,
+        siteId: site.id,
+        scheduleRevision: 1,
+      },
+      `schedule-${site.id}-concurrent`,
+      new Date('2026-07-24T10:00:00.000Z'),
+    );
+    if (run === null) {
+      throw new Error('Expected a scheduled crawl run');
+    }
+
+    let notifySettingsLocked = (): void => undefined;
+    const settingsLocked = new Promise<void>((resolve) => {
+      notifySettingsLocked = resolve;
+    });
+    let releaseSettings = (): void => undefined;
+    const settingsRelease = new Promise<void>((resolve) => {
+      releaseSettings = resolve;
+    });
+    const disabling = database.prisma.$transaction(async (transaction) => {
+      await transaction.siteSettings.update({
+        where: { siteId: site.id },
+        data: { crawlEnabled: false },
+      });
+      notifySettingsLocked();
+      await settingsRelease;
+    });
+    await settingsLocked;
+
+    let claimFinished = false;
+    const claim = repository.claimOrchestration(run.id, workspace.id, site.id).finally(() => {
+      claimFinished = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(claimFinished).toBe(false);
+
+    releaseSettings();
+    await disabling;
+    await expect(claim).resolves.toMatchObject({
+      status: 'CANCELLED',
+      startedAt: null,
+      robotsFetchedAt: null,
+      errorCode: 'CRAWL_START_CONDITIONS_CHANGED',
+    });
+  });
+
   it('cannot finalize a running crawl before initial discovery commits atomically', async () => {
     const { workspace, site } = await createTenant('discovery-marker');
     const run = await database.prisma.crawlRun.create({
@@ -383,5 +509,245 @@ integration('Stage 2 PostgreSQL crawler invariants', () => {
         select: { status: true },
       }),
     ).toEqual({ status: 'COMPLETED' });
+  });
+
+  it('keeps finalization append-only and suppresses removals for partial coverage', async () => {
+    const { workspace, site } = await createTenant('partial-comparison');
+    const baseline = await database.prisma.crawlRun.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        status: 'COMPLETED',
+        startedAt: new Date('2026-07-24T10:00:00.000Z'),
+        finishedAt: new Date('2026-07-24T10:01:00.000Z'),
+        createdAt: new Date('2026-07-24T10:00:00.000Z'),
+      },
+    });
+    const page = await database.prisma.page.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        url: `${site.baseUrl}old`,
+        normalizedUrl: `${site.baseUrl}old`,
+        path: '/old',
+      },
+    });
+    await database.prisma.pageSnapshot.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        pageId: page.id,
+        crawlRunId: baseline.id,
+        fetchedUrl: page.url,
+        finalUrl: page.url,
+        httpStatus: 200,
+        contentType: 'text/html',
+        crawlDepth: 0,
+        discoverySource: 'ROOT',
+        robotsAllowed: true,
+        isIndexable: true,
+        contentHash: 'a'.repeat(64),
+        seoHash: 'b'.repeat(64),
+      },
+    });
+    await repository.finalize(baseline.id, workspace.id, site.id);
+
+    const current = await database.prisma.crawlRun.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        status: 'RUNNING',
+        startedAt: new Date('2026-07-24T11:00:00.000Z'),
+        createdAt: new Date('2026-07-24T11:00:00.000Z'),
+      },
+    });
+    await repository.discover(current.id, workspace.id, site.id, [], 'User-agent: *\nAllow: /', [
+      'SITEMAP_INCOMPLETE',
+    ]);
+
+    await expect(repository.finalize(current.id, workspace.id, site.id)).resolves.toBe(true);
+    await expect(repository.finalize(current.id, workspace.id, site.id)).resolves.toBe(true);
+
+    expect(
+      await database.prisma.crawlRunSummary.findUniqueOrThrow({
+        where: { crawlRunId: current.id },
+        select: {
+          comparisonState: true,
+          removalsSuppressed: true,
+          removedPages: true,
+          coverageIssues: true,
+        },
+      }),
+    ).toEqual({
+      comparisonState: 'PARTIAL',
+      removalsSuppressed: true,
+      removedPages: 0,
+      coverageIssues: ['SITEMAP_INCOMPLETE'],
+    });
+    expect(
+      await database.prisma.crawlRunChange.count({
+        where: { crawlRunId: current.id },
+      }),
+    ).toBe(0);
+    expect(
+      await database.prisma.page.findUniqueOrThrow({
+        where: { id: page.id },
+        select: { removedAt: true },
+      }),
+    ).toEqual({ removedAt: null });
+  });
+
+  it('persists a complete full-run diff and never compares a non-full run', async () => {
+    const { workspace, site } = await createTenant('complete-comparison');
+    const baseline = await database.prisma.crawlRun.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        status: 'COMPLETED',
+        startedAt: new Date('2026-07-24T10:00:00.000Z'),
+        finishedAt: new Date('2026-07-24T10:01:00.000Z'),
+        createdAt: new Date('2026-07-24T10:00:00.000Z'),
+      },
+    });
+    const [keptPage, removedPage] = await Promise.all([
+      database.prisma.page.create({
+        data: {
+          workspaceId: workspace.id,
+          siteId: site.id,
+          url: `${site.baseUrl}kept`,
+          normalizedUrl: `${site.baseUrl}kept`,
+          path: '/kept',
+        },
+      }),
+      database.prisma.page.create({
+        data: {
+          workspaceId: workspace.id,
+          siteId: site.id,
+          url: `${site.baseUrl}removed`,
+          normalizedUrl: `${site.baseUrl}removed`,
+          path: '/removed',
+        },
+      }),
+    ]);
+    await database.prisma.pageSnapshot.createMany({
+      data: [keptPage, removedPage].map((page) => ({
+        workspaceId: workspace.id,
+        siteId: site.id,
+        pageId: page.id,
+        crawlRunId: baseline.id,
+        fetchedUrl: page.url,
+        finalUrl: page.url,
+        httpStatus: 200,
+        contentType: 'text/html',
+        crawlDepth: 0,
+        discoverySource: 'LINK' as const,
+        robotsAllowed: true,
+        metaRobots: ['index'],
+        isIndexable: true,
+        contentHash: 'a'.repeat(64),
+        seoHash: 'b'.repeat(64),
+      })),
+    });
+    await repository.finalize(baseline.id, workspace.id, site.id);
+
+    const current = await database.prisma.crawlRun.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        status: 'RUNNING',
+        startedAt: new Date('2026-07-24T11:00:00.000Z'),
+        createdAt: new Date('2026-07-24T11:00:00.000Z'),
+      },
+    });
+    await repository.discover(current.id, workspace.id, site.id, [], 'User-agent: *\nAllow: /');
+    await database.prisma.pageSnapshot.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        pageId: keptPage.id,
+        crawlRunId: current.id,
+        fetchedUrl: keptPage.url,
+        finalUrl: keptPage.url,
+        httpStatus: 200,
+        contentType: 'text/html',
+        crawlDepth: 0,
+        discoverySource: 'LINK',
+        robotsAllowed: false,
+        metaRobots: ['index'],
+        isIndexable: false,
+        contentHash: 'a'.repeat(64),
+        seoHash: 'b'.repeat(64),
+      },
+    });
+
+    await expect(repository.finalize(current.id, workspace.id, site.id)).resolves.toBe(true);
+    expect(
+      await database.prisma.crawlRunSummary.findUniqueOrThrow({
+        where: { crawlRunId: current.id },
+        select: {
+          baselineCrawlRunId: true,
+          comparisonState: true,
+          removalsSuppressed: true,
+          removedPages: true,
+          changedPages: true,
+        },
+      }),
+    ).toEqual({
+      baselineCrawlRunId: baseline.id,
+      comparisonState: 'COMPLETE',
+      removalsSuppressed: false,
+      removedPages: 1,
+      changedPages: 1,
+    });
+    const robotsChange = await database.prisma.crawlRunChange.findFirstOrThrow({
+      where: { crawlRunId: current.id, pageId: keptPage.id },
+      select: { codes: true, changes: true },
+    });
+    expect(robotsChange.codes).toEqual(
+      expect.arrayContaining(['INDEXABILITY_CHANGED', 'ROBOTS_CHANGED']),
+    );
+    expect(robotsChange.changes).toEqual(
+      expect.arrayContaining([
+        {
+          code: 'ROBOTS_CHANGED',
+          before: ['robotsAllowed=true', 'metaRobots=["index"]', 'xRobotsTag=[]'],
+          after: ['robotsAllowed=false', 'metaRobots=["index"]', 'xRobotsTag=[]'],
+        },
+      ]),
+    );
+
+    const nonFull = await database.prisma.crawlRun.create({
+      data: {
+        workspaceId: workspace.id,
+        siteId: site.id,
+        status: 'RUNNING',
+        isFullCrawl: false,
+        startedAt: new Date('2026-07-24T12:00:00.000Z'),
+        createdAt: new Date('2026-07-24T12:00:00.000Z'),
+      },
+    });
+    await repository.discover(nonFull.id, workspace.id, site.id, [], 'User-agent: *\nAllow: /');
+    await expect(repository.finalize(nonFull.id, workspace.id, site.id)).resolves.toBe(true);
+    expect(
+      await database.prisma.crawlRunSummary.findUniqueOrThrow({
+        where: { crawlRunId: nonFull.id },
+        select: {
+          baselineCrawlRunId: true,
+          comparisonState: true,
+          addedPages: true,
+          removedPages: true,
+          changedPages: true,
+        },
+      }),
+    ).toEqual({
+      baselineCrawlRunId: null,
+      comparisonState: 'NO_BASELINE',
+      addedPages: 0,
+      removedPages: 0,
+      changedPages: 0,
+    });
+    expect(await database.prisma.crawlRunChange.count({ where: { crawlRunId: nonFull.id } })).toBe(
+      0,
+    );
   });
 });

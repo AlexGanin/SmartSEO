@@ -7,6 +7,9 @@ import { FinalizationProcessor } from './finalization.processor.js';
 import { HostRateLimiter } from './host-rate-limiter.js';
 import { OrchestrationProcessor } from './orchestration.processor.js';
 import { PageProcessor } from './page.processor.js';
+import { ScheduleReconciliationService } from './schedule-reconciliation.service.js';
+import { ScheduleRepository } from './schedule.repository.js';
+import { ScheduleTickProcessor } from './schedule-tick.processor.js';
 
 @Module({
   providers: [
@@ -17,6 +20,9 @@ import { PageProcessor } from './page.processor.js';
     PageProcessor,
     FinalizationProcessor,
     CrawlRecoveryService,
+    ScheduleRepository,
+    ScheduleReconciliationService,
+    ScheduleTickProcessor,
   ],
 })
 export class CrawlModule {}

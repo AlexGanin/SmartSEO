@@ -34,6 +34,43 @@ enum SiteDefaultScheme {
   HTTPS
 }
 
+enum CrawlRunTrigger {
+  MANUAL
+  SCHEDULED
+  API
+}
+
+enum CrawlRunStatus {
+  QUEUED
+  RUNNING
+  CANCELLING
+  CANCELLED
+  COMPLETED
+  FAILED
+}
+
+enum CrawlDiscoverySource {
+  ROOT
+  SITEMAP
+  LINK
+  REDIRECT
+  MANUAL
+}
+
+enum PageLinkType {
+  INTERNAL
+  EXTERNAL
+}
+
+enum CrawlFrontierStatus {
+  DISCOVERED
+  QUEUED
+  PROCESSING
+  PROCESSED
+  SKIPPED
+  FAILED
+}
+
 model User {
   id           String            @id @default(uuid()) @db.Uuid
   email        String            @unique @db.VarChar(320)
@@ -60,6 +97,10 @@ model Workspace {
   projects  Project[]
   sites     Site[]
   settings  SiteSettings[]
+  crawlRuns CrawlRun[]
+  pages     Page[]
+  snapshots PageSnapshot[]
+  frontier  CrawlFrontier[]
 
   @@map("workspaces")
 }
@@ -110,6 +151,10 @@ model Site {
   workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   project        Project           @relation(fields: [projectId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
   settings       SiteSettings?
+  crawlRuns      CrawlRun[]
+  pages          Page[]
+  snapshots      PageSnapshot[]
+  frontier       CrawlFrontier[]
 
   @@unique([id, workspaceId])
   @@unique([projectId, normalizedHost])
@@ -160,4 +205,165 @@ model AuthSession {
   @@index([familyId, revokedAt])
   @@index([expiresAt])
   @@map("auth_sessions")
+}
+
+model CrawlRun {
+  id              String          @id @default(uuid()) @db.Uuid
+  workspaceId     String          @map("workspace_id") @db.Uuid
+  siteId          String          @map("site_id") @db.Uuid
+  trigger         CrawlRunTrigger @default(MANUAL)
+  status          CrawlRunStatus  @default(QUEUED)
+  startedAt       DateTime?       @map("started_at") @db.Timestamptz(3)
+  finishedAt      DateTime?       @map("finished_at") @db.Timestamptz(3)
+  discoveredCount Int             @default(0) @map("discovered_count")
+  queuedCount     Int             @default(0) @map("queued_count")
+  processedCount  Int             @default(0) @map("processed_count")
+  successCount    Int             @default(0) @map("success_count")
+  errorCount      Int             @default(0) @map("error_count")
+  skippedCount    Int             @default(0) @map("skipped_count")
+  limitReached    Boolean         @default(false) @map("limit_reached")
+  errorCode       String?         @map("error_code") @db.VarChar(100)
+  errorMessage    String?         @map("error_message") @db.VarChar(1000)
+  robotsText      String?         @map("robots_text")
+  robotsFetchedAt DateTime?       @map("robots_fetched_at") @db.Timestamptz(3)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  workspace       Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  site            Site            @relation(fields: [siteId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  snapshots       PageSnapshot[]
+  links           PageLink[]
+  frontier        CrawlFrontier[]
+
+  @@unique([id, workspaceId, siteId])
+  @@index([workspaceId, siteId, createdAt(sort: Desc), id])
+  @@index([workspaceId, status, createdAt])
+  @@index([siteId, status, createdAt])
+  @@map("crawl_runs")
+}
+
+model Page {
+  id                String          @id @default(uuid()) @db.Uuid
+  workspaceId       String          @map("workspace_id") @db.Uuid
+  siteId            String          @map("site_id") @db.Uuid
+  url               String          @db.VarChar(2048)
+  normalizedUrl     String          @map("normalized_url") @db.VarChar(2048)
+  path              String          @db.VarChar(2048)
+  firstDiscoveredAt DateTime        @default(now()) @map("first_discovered_at") @db.Timestamptz(3)
+  lastDiscoveredAt  DateTime        @default(now()) @map("last_discovered_at") @db.Timestamptz(3)
+  lastCheckedAt     DateTime?       @map("last_checked_at") @db.Timestamptz(3)
+  removedAt         DateTime?       @map("removed_at") @db.Timestamptz(3)
+  workspace         Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  site              Site            @relation(fields: [siteId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  snapshots         PageSnapshot[]
+  sourceLinks       PageLink[]      @relation("PageLinkSource")
+  targetLinks       PageLink[]      @relation("PageLinkTarget")
+  frontier          CrawlFrontier[]
+
+  @@unique([id, workspaceId, siteId])
+  @@unique([siteId, normalizedUrl])
+  @@index([workspaceId, siteId, lastDiscoveredAt(sort: Desc), id])
+  @@index([workspaceId, normalizedUrl])
+  @@map("pages")
+}
+
+model PageSnapshot {
+  id                  String               @id @default(uuid()) @db.Uuid
+  workspaceId         String               @map("workspace_id") @db.Uuid
+  siteId              String               @map("site_id") @db.Uuid
+  pageId              String               @map("page_id") @db.Uuid
+  crawlRunId          String               @map("crawl_run_id") @db.Uuid
+  fetchedUrl          String               @map("fetched_url") @db.VarChar(2048)
+  finalUrl            String               @map("final_url") @db.VarChar(2048)
+  httpStatus          Int?                 @map("http_status")
+  contentType         String?              @map("content_type") @db.VarChar(255)
+  responseTimeMs      Int?                 @map("response_time_ms")
+  sizeBytes           Int?                 @map("size_bytes")
+  redirectChain       Json                 @default("[]") @map("redirect_chain") @db.JsonB
+  title               String?              @db.VarChar(2000)
+  description         String?              @db.VarChar(5000)
+  h1                  Json                 @default("[]") @db.JsonB
+  canonicalUrl        String?              @map("canonical_url") @db.VarChar(2048)
+  metaRobots          Json                 @default("[]") @map("meta_robots") @db.JsonB
+  xRobotsTag          Json                 @default("[]") @map("x_robots_tag") @db.JsonB
+  language            String?              @db.VarChar(100)
+  wordCount           Int?                 @map("word_count")
+  internalLinksCount  Int                  @default(0) @map("internal_links_count")
+  externalLinksCount  Int                  @default(0) @map("external_links_count")
+  crawlDepth          Int                  @map("crawl_depth")
+  discoverySource     CrawlDiscoverySource @map("discovery_source")
+  robotsAllowed       Boolean?             @map("robots_allowed")
+  isIndexable         Boolean              @default(false) @map("is_indexable")
+  indexabilityReasons Json                 @default("[]") @map("indexability_reasons") @db.JsonB
+  contentHash         String?              @map("content_hash") @db.Char(64)
+  seoHash             String?              @map("seo_hash") @db.Char(64)
+  etag                String?              @db.VarChar(1000)
+  lastModified        String?              @map("last_modified") @db.VarChar(255)
+  fetchErrorCode      String?              @map("fetch_error_code") @db.VarChar(100)
+  fetchErrorMessage   String?              @map("fetch_error_message") @db.VarChar(1000)
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  workspace           Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  site                Site                 @relation(fields: [siteId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  page                Page                 @relation(fields: [pageId, workspaceId, siteId], references: [id, workspaceId, siteId], onDelete: Restrict)
+  crawlRun            CrawlRun             @relation(fields: [crawlRunId, workspaceId, siteId], references: [id, workspaceId, siteId], onDelete: Restrict)
+
+  @@unique([crawlRunId, pageId])
+  @@index([workspaceId, siteId, createdAt(sort: Desc), id])
+  @@index([pageId, createdAt(sort: Desc), id])
+  @@index([crawlRunId, createdAt])
+  @@map("page_snapshots")
+}
+
+model PageLink {
+  id           String       @id @default(uuid()) @db.Uuid
+  crawlRunId   String       @map("crawl_run_id") @db.Uuid
+  workspaceId  String       @map("workspace_id") @db.Uuid
+  siteId       String       @map("site_id") @db.Uuid
+  sourcePageId String       @map("source_page_id") @db.Uuid
+  targetPageId String?      @map("target_page_id") @db.Uuid
+  targetUrl    String       @map("target_url") @db.VarChar(2048)
+  type         PageLinkType
+  rel          Json         @default("[]") @db.JsonB
+  anchorText   String?      @map("anchor_text") @db.VarChar(2000)
+  crawlRun     CrawlRun     @relation(fields: [crawlRunId, workspaceId, siteId], references: [id, workspaceId, siteId], onDelete: Cascade)
+  sourcePage   Page         @relation("PageLinkSource", fields: [sourcePageId, workspaceId, siteId], references: [id, workspaceId, siteId], onDelete: Cascade)
+  targetPage   Page?        @relation("PageLinkTarget", fields: [targetPageId, workspaceId, siteId], references: [id, workspaceId, siteId], onDelete: Restrict)
+
+  @@unique([crawlRunId, sourcePageId, targetUrl, type])
+  @@index([sourcePageId])
+  @@index([targetPageId])
+  @@index([workspaceId, siteId, crawlRunId])
+  @@map("page_links")
+}
+
+model CrawlFrontier {
+  id                  String               @id @default(uuid()) @db.Uuid
+  crawlRunId          String               @map("crawl_run_id") @db.Uuid
+  workspaceId         String               @map("workspace_id") @db.Uuid
+  siteId              String               @map("site_id") @db.Uuid
+  pageId              String?              @map("page_id") @db.Uuid
+  url                 String               @db.VarChar(2048)
+  normalizedUrl       String               @map("normalized_url") @db.VarChar(2048)
+  path                String               @db.VarChar(2048)
+  depth               Int
+  discoverySource     CrawlDiscoverySource @map("discovery_source")
+  status              CrawlFrontierStatus  @default(DISCOVERED)
+  attemptCount        Int                  @default(0) @map("attempt_count")
+  queuedAt            DateTime?            @map("queued_at") @db.Timestamptz(3)
+  processingStartedAt DateTime?            @map("processing_started_at") @db.Timestamptz(3)
+  processedAt         DateTime?            @map("processed_at") @db.Timestamptz(3)
+  skipReason          String?              @map("skip_reason") @db.VarChar(100)
+  errorCode           String?              @map("error_code") @db.VarChar(100)
+  errorMessage        String?              @map("error_message") @db.VarChar(1000)
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  crawlRun            CrawlRun             @relation(fields: [crawlRunId, workspaceId, siteId], references: [id, workspaceId, siteId], onDelete: Cascade)
+  workspace           Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  site                Site                 @relation(fields: [siteId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  page                Page?                @relation(fields: [pageId, workspaceId, siteId], references: [id, workspaceId, siteId], onDelete: Restrict)
+
+  @@unique([crawlRunId, normalizedUrl])
+  @@index([workspaceId, siteId, status, createdAt])
+  @@index([crawlRunId, status, createdAt])
+  @@index([status, processingStartedAt])
+  @@index([pageId])
+  @@map("crawl_frontier")
 }

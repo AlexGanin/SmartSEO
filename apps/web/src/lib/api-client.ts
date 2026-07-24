@@ -3,9 +3,13 @@
 import {
   apiErrorSchema,
   authViewSchema,
+  crawlRunAcceptedSchema,
+  crawlRunConnectionSchema,
+  crawlRunViewSchema,
   createProjectRequestSchema,
   createSiteRequestSchema,
   csrfTokenResponseSchema,
+  pageConnectionSchema,
   projectConnectionSchema,
   projectViewSchema,
   siteConnectionSchema,
@@ -16,6 +20,8 @@ import {
   updateSiteSettingsRequestSchema,
   workspaceListResponseSchema,
   type AuthView,
+  type CrawlRunAccepted,
+  type CrawlRunView,
   type CreateProjectRequest,
   type CreateSiteRequest,
   type LoginRequest,
@@ -222,6 +228,35 @@ export const api = {
       body: updateSiteSettingsRequestSchema.parse(input),
       schema: siteSettingsViewSchema,
     });
+  },
+  crawlRuns(siteId: string, limit = 20) {
+    return apiRequest(
+      `/sites/${encodeURIComponent(siteId)}/crawl-runs?limit=${encodeURIComponent(String(limit))}`,
+      { schema: crawlRunConnectionSchema },
+    );
+  },
+  crawlRun(crawlRunId: string): Promise<CrawlRunView> {
+    return apiRequest(`/crawl-runs/${encodeURIComponent(crawlRunId)}`, {
+      schema: crawlRunViewSchema,
+    });
+  },
+  startCrawl(siteId: string): Promise<CrawlRunAccepted> {
+    return apiRequest(`/sites/${encodeURIComponent(siteId)}/crawl-runs`, {
+      method: 'POST',
+      schema: crawlRunAcceptedSchema,
+    });
+  },
+  cancelCrawl(crawlRunId: string): Promise<CrawlRunView> {
+    return apiRequest(`/crawl-runs/${encodeURIComponent(crawlRunId)}/cancel`, {
+      method: 'POST',
+      schema: crawlRunViewSchema,
+    });
+  },
+  pages(siteId: string, limit = 6) {
+    return apiRequest(
+      `/sites/${encodeURIComponent(siteId)}/pages?limit=${encodeURIComponent(String(limit))}`,
+      { schema: pageConnectionSchema },
+    );
   },
 };
 

@@ -5,5 +5,6 @@ module.exports = {
   testEnvironment: 'node',
   testMatch: ['**/*.spec.js'],
   testTimeout: 30000,
+  maxWorkers: 1,
   transform: {},
 };

@@ -13,13 +13,20 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
+    "@nestjs/bullmq": "catalog:",
     "@nestjs/common": "catalog:",
     "@nestjs/core": "catalog:",
+    "@smart-seo/contracts": "workspace:*",
+    "@smart-seo/crawler": "workspace:*",
+    "@smart-seo/database": "workspace:*",
+    "bullmq": "catalog:",
     "dotenv": "catalog:",
     "reflect-metadata": "catalog:",
-    "rxjs": "catalog:"
+    "rxjs": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
+    "@jest/globals": "catalog:",
     "@smart-seo/eslint-config": "workspace:*",
     "@smart-seo/typescript-config": "workspace:*",
     "@types/jest": "catalog:",

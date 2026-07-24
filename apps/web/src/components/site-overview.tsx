@@ -10,6 +10,7 @@ import { queryKeys } from '@/lib/query-keys';
 import { canWrite, siteStatusLabels } from '@/lib/roles';
 
 import { PageHeading } from './page-heading';
+import { CrawlOverview } from './crawl-overview';
 import { SiteBasicsForm } from './site-basics-form';
 import { LoadingPanel, StatePanel } from './state-panel';
 
@@ -72,14 +73,9 @@ export function SiteOverview({ siteId }: { siteId: string }) {
             <span className="sr-only">в новой вкладке</span>
           </a>
         </Panel>
-        <Panel className="p-5">
-          <h2 className="text-lg font-semibold">Сканирование</h2>
-          <StatusBadge className="mt-4">Будет доступно на этапе 2</StatusBadge>
-          <p className="mt-4 text-sm leading-6 text-stone-400">
-            Smart SEO пока не обращается к сайту и не показывает метрики обхода. Здесь появятся
-            фактический прогресс и результаты crawler.
-          </p>
-        </Panel>
+        <div className="lg:col-span-2">
+          <CrawlOverview role={workspace?.role} siteId={siteId} timezone={workspace?.timezone} />
+        </div>
         <Panel className="p-5 lg:col-span-2">
           <h2 className="mb-5 text-lg font-semibold">Основные настройки</h2>
           {workspace && canWrite(workspace.role) ? (

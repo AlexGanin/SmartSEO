@@ -22,7 +22,7 @@
     "db:generate": "pnpm --filter @smart-seo/database generate",
     "db:migrate": "pnpm --filter @smart-seo/database migrate:deploy",
     "db:seed": "pnpm --filter @smart-seo/database seed",
-    "test:unit": "pnpm --filter @smart-seo/api test:unit && pnpm --filter @smart-seo/worker test",
+    "test:unit": "pnpm --filter @smart-seo/crawler test && pnpm --filter @smart-seo/api test:unit && pnpm --filter @smart-seo/worker test",
     "test:component": "pnpm --filter @smart-seo/web test",
     "test:integration": "pnpm --filter @smart-seo/api test:integration",
     "test:e2e": "playwright test",

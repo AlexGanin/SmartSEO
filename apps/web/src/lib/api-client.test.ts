@@ -196,4 +196,58 @@ describe('api client security defaults', () => {
       }),
     );
   });
+
+  it('валидирует start и cancel crawl через frozen runtime schemas', async () => {
+    const crawlRunId = '55555555-5555-4555-8555-555555555555';
+    const siteId = '44444444-4444-4444-8444-444444444444';
+    const crawlRun = {
+      id: crawlRunId,
+      workspaceId: '22222222-2222-4222-8222-222222222222',
+      siteId,
+      trigger: 'MANUAL',
+      status: 'CANCELLING',
+      startedAt: '2026-07-24T08:01:00+00:00',
+      finishedAt: null,
+      discoveredCount: 5,
+      queuedCount: 2,
+      processedCount: 3,
+      successCount: 3,
+      errorCount: 0,
+      skippedCount: 0,
+      limitReached: false,
+      errorCode: null,
+      errorMessage: null,
+      createdAt: '2026-07-24T08:00:00+00:00',
+    };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ csrfToken: 'c'.repeat(32) }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ crawlRunId, reused: false }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(crawlRun), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(api.startCrawl(siteId)).resolves.toEqual({ crawlRunId, reused: false });
+    await expect(api.cancelCrawl(crawlRunId)).resolves.toEqual(crawlRun);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/auth/csrf',
+      `/api/v1/sites/${siteId}/crawl-runs`,
+      `/api/v1/crawl-runs/${crawlRunId}/cancel`,
+    ]);
+  });
 });

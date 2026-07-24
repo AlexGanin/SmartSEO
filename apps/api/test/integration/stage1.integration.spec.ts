@@ -42,13 +42,22 @@ integration('Stage 1 PostgreSQL API', () => {
     }
     installTestEnvironment(databaseUrl);
     database = createPrismaClient({ databaseUrl, applicationName: 'smart-seo-api-integration' });
-    await database.prisma.authSession.deleteMany();
-    await database.prisma.siteSettings.deleteMany();
-    await database.prisma.site.deleteMany();
-    await database.prisma.project.deleteMany();
-    await database.prisma.workspaceMember.deleteMany();
-    await database.prisma.workspace.deleteMany();
-    await database.prisma.user.deleteMany();
+    await database.prisma.$executeRaw`
+      TRUNCATE TABLE
+        "page_links",
+        "page_snapshots",
+        "crawl_frontier",
+        "crawl_runs",
+        "pages",
+        "auth_sessions",
+        "site_settings",
+        "sites",
+        "projects",
+        "workspace_members",
+        "workspaces",
+        "users"
+      RESTART IDENTITY CASCADE
+    `;
 
     const passwordHash = await argon2.hash('Owner-password-12345', { type: argon2.argon2id });
     const owner = await database.prisma.user.create({

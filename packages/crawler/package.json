@@ -1,0 +1,39 @@
+{
+  "name": "@smart-seo/crawler",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "pnpm run test:compile && node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.config.cjs",
+    "test:compile": "tsc -p tsconfig.test.json --incremental false",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "cheerio": "catalog:",
+    "fast-xml-parser": "catalog:",
+    "ipaddr.js": "catalog:",
+    "robots-parser": "catalog:",
+    "undici": "catalog:"
+  },
+  "devDependencies": {
+    "@jest/globals": "catalog:",
+    "@smart-seo/eslint-config": "workspace:*",
+    "@smart-seo/typescript-config": "workspace:*",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "jest": "catalog:",
+    "typescript": "catalog:"
+  }
+}

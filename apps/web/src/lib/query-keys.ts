@@ -5,4 +5,7 @@ export const queryKeys = {
   sites: (projectId: string) => ['sites', projectId] as const,
   site: (siteId: string) => ['site', siteId] as const,
   siteSettings: (siteId: string) => ['site-settings', siteId] as const,
+  crawlRuns: (siteId: string) => ['crawl-runs', siteId] as const,
+  crawlRun: (crawlRunId: string) => ['crawl-run', crawlRunId] as const,
+  pages: (siteId: string) => ['pages', siteId] as const,
 };

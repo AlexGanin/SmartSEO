@@ -1,15 +1,32 @@
-import { createWorkerApplication, runWorker } from '../src/bootstrap.js';
-import { WorkerModule } from '../src/worker.module.js';
+import { runWorker } from '../src/bootstrap.js';
+import { loadWorkerConfig } from '../src/config/worker-config.js';
+import { HostRateLimiter } from '../src/crawl/host-rate-limiter.js';
 
 describe('worker bootstrap', () => {
-  it('creates an independent Nest application context', async () => {
-    const app = await createWorkerApplication({ logger: false });
+  it('loads a test worker configuration without opening infrastructure connections', () => {
+    expect(
+      loadWorkerConfig({
+        NODE_ENV: 'test',
+        DATABASE_URL: 'postgresql://test:test@127.0.0.1:55432/test',
+        REDIS_URL: 'redis://127.0.0.1:6379/15',
+      }),
+    ).toMatchObject({
+      nodeEnv: 'test',
+      allowPrivateCrawlTargets: false,
+      maxSitemaps: 100,
+      maxSitemapDepth: 3,
+    });
+  });
 
-    try {
-      expect(app.get(WorkerModule)).toBeInstanceOf(WorkerModule);
-    } finally {
-      await app.close();
-    }
+  it('rejects private-target crawling in production', () => {
+    expect(() =>
+      loadWorkerConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://database/smartseo',
+        REDIS_URL: 'redis://redis:6379',
+        ALLOW_PRIVATE_CRAWL_TARGETS: 'true',
+      }),
+    ).toThrow('ALLOW_PRIVATE_CRAWL_TARGETS is forbidden in production');
   });
 
   it('stays active until a termination signal and then closes exactly once', async () => {
@@ -49,5 +66,29 @@ describe('worker bootstrap', () => {
 
     expect(settled).toBe(true);
     expect(closeCalls).toBe(1);
+  });
+});
+
+describe('HostRateLimiter job deadline', () => {
+  it('fails before a rate-limit wait would exceed the job timeout', async () => {
+    const limiter = new HostRateLimiter();
+    await limiter.run('deadline.example', 0.1, 1, async () => undefined);
+    let operationCalls = 0;
+
+    await expect(
+      limiter.run(
+        'deadline.example',
+        0.1,
+        1,
+        async () => {
+          operationCalls += 1;
+        },
+        Date.now() + 5,
+      ),
+    ).rejects.toMatchObject({
+      code: 'RESPONSE_TIMEOUT',
+      retryable: true,
+    });
+    expect(operationCalls).toBe(0);
   });
 });

@@ -15,14 +15,17 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
+    "@nestjs/bullmq": "catalog:",
     "@nestjs/common": "catalog:",
     "@nestjs/core": "catalog:",
     "@nestjs/platform-express": "catalog:",
     "@nestjs/swagger": "catalog:",
     "@nestjs/throttler": "catalog:",
     "@smart-seo/contracts": "workspace:*",
+    "@smart-seo/crawler": "workspace:*",
     "@smart-seo/database": "workspace:*",
     "argon2": "catalog:",
+    "bullmq": "catalog:",
     "cookie-parser": "catalog:",
     "csrf-csrf": "catalog:",
     "dotenv": "catalog:",

@@ -1,9 +1,9 @@
 # Smart SEO
 
-Smart SEO — платформа для технического SEO-аудита. В текущем этапе реализован
-продуктовый контур пользователя: вход владельца, workspace, проекты, сайты и основные
-настройки сайта. Crawler, страницы, индексация, поисковые интеграции и позиции относятся
-к следующим этапам и пока не запускаются.
+Smart SEO — платформа для технического SEO-аудита. В текущем этапе реализованы
+продуктовый контур пользователя и безопасный асинхронный crawler: вход владельца,
+workspace, проекты, сайты, настройки, запуски обхода, прогресс, страницы и неизменяемые
+snapshots. Индексация, поисковые интеграции, позиции и аудит относятся к следующим этапам.
 
 ## Что реализовано в Stage 1
 
@@ -18,6 +18,22 @@ Smart SEO — платформа для технического SEO-аудит�
 
 Публичной регистрации нет. Первый владелец и его workspace создаются отдельной
 idempotent seed-командой.
+
+## Что реализовано в Stage 2
+
+- `apps/api` создаёт и отменяет `CrawlRun`, сразу отвечает `202 Accepted` и предоставляет
+  tenant-scoped cursor pagination для запусков, страниц и snapshots;
+- `apps/worker` обрабатывает три BullMQ-очереди: `crawl-orchestration`, `crawl-pages` и
+  `crawl-finalization`;
+- `packages/crawler` содержит единственную реализацию URL-нормализации, scope policy,
+  DNS-pinned Undici transport, SSRF guard, `robots.txt`, sitemap/gzip и HTML extraction;
+- PostgreSQL хранит источник истины: durable frontier, счётчики, статусы, страницы,
+  неизменяемые snapshots и ссылки;
+- стабильные job ID, идемпотентные database transitions и periodic recovery закрывают
+  разрыв между commit в PostgreSQL и enqueue в Redis;
+- страница сайта запускает и отменяет сканирование, восстанавливает прогресс после
+  перезагрузки и показывает итоговую сводку;
+- crawler не исполняет JavaScript и не передаёт cookies или Authorization на целевые сайты.
 
 ## Требования
 
@@ -118,6 +134,34 @@ docker info
 Для локального входа используются `INITIAL_OWNER_EMAIL` и
 `INITIAL_OWNER_PASSWORD` из `.env`. Не публикуйте development credentials.
 
+## Crawler и локальная проверка
+
+Production crawler разрешает только `http`/`https` на портах `80` и `443`. Каждый
+исходный URL и каждый redirect заново проходит DNS-разрешение и проверку всех A/AAAA
+адресов. Loopback, private, link-local, multicast, unspecified, documentation/service
+и metadata ranges, включая IPv4-mapped IPv6, блокируются до соединения. Проверенный IP
+закрепляется за socket, а исходные `Host` и TLS SNI сохраняются.
+Redirect дополнительно обязан оставаться в разрешённом crawl scope; для page-запросов
+каждый redirect target проверяется по `robots.txt` его фактического origin до перехода.
+При загрузке самого `robots.txt` redirect сохраняет исходный origin и путь `/robots.txt`.
+
+`ALLOW_PRIVATE_CRAWL_TARGETS=true` предназначен только для контролируемых development и
+test HTTP fixtures. Значение по умолчанию — `false`; production startup отклоняет
+включённый escape hatch. Таймауты и лимиты размера находятся в `.env.example`.
+
+После запуска PostgreSQL и Redis примените обе migrations, запустите API, web и worker,
+затем откройте страницу сайта:
+
+```bash
+pnpm infra:up
+pnpm db:migrate
+pnpm db:seed
+pnpm dev
+```
+
+Кнопка «Запустить сканирование» создаёт фоновый запуск. API не загружает сайт и не
+анализирует HTML в HTTP request lifecycle.
+
 ## Auth и безопасность
 
 - Пароли хешируются Argon2id (`64 MiB`, три итерации, одна lane).
@@ -161,11 +205,13 @@ PostgreSQL integration и E2E tests используют отдельную disp
 docker compose exec postgres createdb -U smartseo smartseo_test
 ```
 
-Integration tests ожидают уже применённую Stage 1 migration:
+Integration tests ожидают уже применённые Stage 1 и Stage 2 migrations:
 
 ```bash
 DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test pnpm db:migrate
 TEST_DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test pnpm test:integration
+TEST_DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test pnpm --filter @smart-seo/worker test
+TEST_DATABASE_URL=postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test TEST_REDIS_URL=redis://127.0.0.1:6379/15 pnpm --filter @smart-seo/worker test
 ```
 
 PowerShell:
@@ -175,7 +221,13 @@ $env:DATABASE_URL = 'postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartse
 pnpm db:migrate
 $env:TEST_DATABASE_URL = 'postgresql://smartseo:smartseo_local@127.0.0.1:5432/smartseo_test'
 pnpm test:integration
+pnpm --filter @smart-seo/worker test
+$env:TEST_REDIS_URL = 'redis://127.0.0.1:6379/15'
+pnpm --filter @smart-seo/worker test
 ```
+
+Без `TEST_REDIS_URL` Redis/BullMQ integration suite безопасно пропускается; для полной
+проверки очередей нужен отдельный disposable Redis database.
 
 Установите Chromium один раз и запустите критический E2E-сценарий. Global setup сам
 применяет migration и дважды выполняет idempotent seed в указанной test database:
@@ -224,9 +276,10 @@ docker compose --env-file .env down --volumes
 apps/
   api/                  NestJS business API
   web/                  Next.js App Router
-  worker/               NestJS context без Stage 2 jobs
+  worker/               BullMQ orchestration/page/finalization processors
 packages/
   contracts/            Zod schemas и общие типы
+  crawler/              Backend-only crawler и безопасный HTTP transport
   database/             Prisma schema, migration, seed, client factory
   eslint-config/        Flat ESLint configs
   typescript-config/    Strict TypeScript configs
@@ -238,8 +291,9 @@ turbo.json
 ```
 
 Dependency graph остаётся однонаправленным: web использует contracts/UI и обращается
-только к NestJS API; API использует contracts/database; Prisma никогда не импортируется
-в web; worker пока не содержит очередей или jobs.
+только к NestJS API; API использует contracts/database/crawler только для DTO и queue
+delivery, но не выполняет HTTP crawling; worker использует crawler/contracts/database.
+Prisma и backend-only crawler никогда не импортируются в web.
 
 ## Проверенные stable-версии Stage 1
 
@@ -255,10 +309,21 @@ Dependency graph остаётся однонаправленным: web испо
 `lucide-react` зафиксирован на стабильной `1.25.0`: стабильная `1.26.0` была опубликована
 в день реализации и ещё не прошла настроенное pnpm окно supply-chain quarantine.
 
-## Граница Stage 1
+## Проверенные stable-версии Stage 2
 
-В текущем этапе намеренно отсутствуют crawler и исходящие HTTP/DNS-запросы, SSRF
-guard, `robots.txt`, sitemap, BullMQ queues/jobs, crawl runs, страницы и snapshots,
-аудит/сравнение, Google/Yandex OAuth, индексация, keywords, ranks и SERP providers.
-Добавление сайта выполняет только детерминированную локальную URL-нормализацию и
-запись в PostgreSQL.
+Перед изменением manifests версии сверены с npm registry и официальной документацией:
+
+- NestJS BullMQ `11.0.4`;
+- BullMQ `5.80.10`;
+- Undici `8.8.0`, Cheerio `1.2.0`;
+- fast-xml-parser `5.10.1`, robots-parser `3.0.1`, ipaddr.js `2.4.0`.
+
+BullMQ `5.80.10` выбран вместо опубликованной в день реализации стабильной `5.81.1`,
+потому что новая версия ещё не прошла настроенное pnpm окно supply-chain quarantine.
+
+## Граница Stage 2
+
+Stage 2 намеренно не содержит audit/comparison UI, поисковую индексацию, Google/Yandex
+OAuth, keywords, rank tracking, SERP providers и schedule/cron. Он не является
+браузерным crawler: JavaScript не исполняется, Playwright для обхода сайтов не
+используется, пользовательский HTML не отображается как доверенный UI-контент.
